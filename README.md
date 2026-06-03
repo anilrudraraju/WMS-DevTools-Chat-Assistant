@@ -2,10 +2,10 @@
 
 Roadblock-first Phase 1 implementation for the SQL Service Designer assistant.
 
-Open this folder as the active VS Code/Codespaces workspace when testing MCP discovery:
+This repo is the clean MVP hackathon home for the assistant. Open the repo root as the active VS Code/Codespaces workspace when testing MCP discovery:
 
 ```text
-WMS-DevTools-Chat-Assistant/
+/
 ```
 
 ## Phase 1 Goal
@@ -32,8 +32,8 @@ PowerShell may require `npm.cmd test`.
 
 ## Codespace Notes
 
-- Keep this folder isolated in the shared repo until the dev lead approves root integration.
-- Do not copy this folder's `.vscode/mcp.json` into the shared repo root.
-- For MCP discovery testing, open `WMS-DevTools-Chat-Assistant/` as the workspace folder.
+- This MVP repo owns root `.vscode/` and `.devcontainer/`.
+- The devcontainer includes the SQL Service Designer feature, Infios runtime feature, .NET 9, artifacts helper, MSSQL extension, and Copilot Chat.
+- For MCP discovery testing, open the MVP repo root as the workspace folder.
 - Pin the exact `ms-mssql.mssql` extension version after checking the installed version inside the target Codespace.
 "# WMS-DevTools-Chat-Assistant" 

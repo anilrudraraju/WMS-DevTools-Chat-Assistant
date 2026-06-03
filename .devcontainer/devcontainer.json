@@ -1,8 +1,29 @@
 {
   "name": "WMS DevTools Chat Assistant",
-  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:1-22-bookworm",
+  "features": {
+    "ghcr.io/infios-tools/sqlservicedesigner/sqlservicedesigner:latest": {},
+    "ghcr.io/infios-tools/runtimes/runtimes:0.1.0-develop.f0a2081e": {},
+    "ghcr.io/devcontainers/features/dotnet:2": {
+      "version": "9.0"
+    },
+    "ghcr.io/microsoft/codespace-features/artifacts-helper:2.0.3": {
+      "nugetURIPrefixes": "https://highjumpvso.pkgs.visualstudio.com",
+      "targetFiles": "~/.bashrc,~/.zshrc,~/artifacts-helper.sh"
+    }
+  },
   "customizations": {
     "vscode": {
+      "settings": {
+        "docker.containers.description": [
+          "Status",
+          "Ports"
+        ],
+        "docker.containers.label": "ContainerName",
+        "docker.containers.sortBy": "Label",
+        "mssql.enableRichExperiences": true,
+        "mssql.openQueryResultsInTabByDefault": true
+      },
       "extensions": [
         "ms-mssql.mssql",
         "GitHub.copilot-chat"

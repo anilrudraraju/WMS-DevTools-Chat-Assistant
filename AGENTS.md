@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This folder contains the WMS DevTools Chat Assistant spike.
+This repo contains the WMS DevTools Chat Assistant MVP hackathon spike.
 
 ## Phase Boundary
 
@@ -24,8 +24,8 @@ node --experimental-strip-types src/index.mts serve
 
 ## Rules
 
-- Keep the assistant isolated under `WMS-DevTools-Chat-Assistant/`.
-- Do not modify shared repo root `.vscode/`, `.devcontainer/`, or `README.md` without dev-lead approval.
+- The MVP repo root owns `.vscode/`, `.devcontainer/`, `mcp-server/`, and `vscode-participant/`.
+- Do not copy settings from `QA-SQLServiceDesigner` that reference its workspace file or tenant-specific values unless an admin confirms they are required.
 - Workspace YAML summaries should be injected by default; full file contents only when a user asks for a specific file.
 - Session history is capped at the last 20 messages for Phase 1.
 - SQL Service Designer dependency order is model -> command/query -> controller.

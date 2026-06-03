@@ -4,9 +4,9 @@ Use this checklist in the Codespace before adding Phase 2 write tools.
 
 ## 1. Workspace Shape
 
-- Open `WMS-DevTools-Chat-Assistant/` as the active workspace folder.
+- Open the MVP repo root as the active workspace folder.
 - Confirm `.vscode/mcp.json` is discovered by VS Code.
-- Do not copy `.vscode/mcp.json` into the shared repo root without dev-lead approval.
+- Do not copy `QA-SQLServiceDesigner` workspace-specific settings like `openWorkspaceFile` unless the dev lead asks for them.
 
 ## 2. Copilot Chat Access
 
@@ -36,6 +36,7 @@ node --experimental-strip-types src/index.mts list-tools
 
 - Check the installed MSSQL extension version in the target Codespace.
 - Pin `.devcontainer/devcontainer.json` from `ms-mssql.mssql` to that exact version before demo validation.
+- Confirm the SQL Service Designer devcontainer feature installs successfully.
 - Connect to SQL Server through the MSSQL extension.
 - Type `@wms show me the stored procedures`.
 - Expected: stored procedure results from the live database.
