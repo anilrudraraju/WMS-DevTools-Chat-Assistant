@@ -1,0 +1,45 @@
+{
+  "name": "wms-devtools-chat-participant",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./out/extension.js",
+  "scripts": {
+    "build": "tsc -p .",
+    "watch": "tsc -watch -p ."
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.5.0"
+  },
+  "activationEvents": ["onChatParticipant:wms"],
+  "contributes": {
+    "configuration": {
+      "title": "WMS DevTools",
+      "properties": {
+        "wms.debug": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable WMS DevTools debug logging."
+        }
+      }
+    },
+    "chatParticipants": [
+      {
+        "id": "wms",
+        "name": "wms",
+        "description": "WMS DevTools assistant for SQL Service Designer."
+      }
+    ],
+    "commands": [
+      {
+        "command": "wmsDevTools.clearSession",
+        "title": "WMS DevTools: Clear Session History"
+      }
+    ]
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  }
+}

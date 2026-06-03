@@ -1,0 +1,16 @@
+{
+  "name": "wms-devtools-chat-assistant-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Roadblock-first read-only MCP server for WMS DevTools Chat Assistant.",
+  "scripts": {
+    "start": "node --experimental-strip-types src/index.mts serve",
+    "list-tools": "node --experimental-strip-types src/index.mts list-tools",
+    "extract-docs": "node --experimental-strip-types scripts/extract-ssd-doc.mts",
+    "test": "node --experimental-strip-types test/run-tests.mts"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "WMS DevTools Chat Assistant",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-mssql.mssql",
+        "GitHub.copilot-chat"
+      ]
+    }
+  },
+  "postCreateCommand": "cd mcp-server && npm test",
+  "remoteEnv": {
+    "WMS_WORKSPACE_ROOT": "${containerWorkspaceFolder}"
+  }
+}
