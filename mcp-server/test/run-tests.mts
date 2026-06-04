@@ -87,6 +87,7 @@ test('Phase 1 registry exposes only read-only tools', () => {
   const names = registry.listTools().map((tool: any) => tool.name).sort();
 
   assert.deepEqual(names, [
+    'build_assistant_context',
     'list_stored_procedures',
     'list_tables_and_views',
     'read_database_folder',
@@ -95,6 +96,23 @@ test('Phase 1 registry exposes only read-only tools', () => {
   assert.equal(registry.getTool('write_yaml_file'), undefined);
   assert.equal(registry.getTool('run_ssd_command'), undefined);
   assert.equal(registry.getTool('git_stage_and_commit'), undefined);
+});
+
+test('build_assistant_context grounds answers in SSD docs', async () => {
+  const bridge = {
+    async waitUntilReady() { return true; },
+    async execute() { return []; }
+  };
+  const registry = createToolRegistry({ workspaceRoot: process.cwd(), bridge });
+  const result = await registry.callTool('build_assistant_context', {
+    prompt: 'explain command files',
+    sessionHistory: []
+  }) as { skill: string; systemPrompt: string };
+
+  assert.equal(result.skill, 'explain-ssd');
+  assert.match(result.systemPrompt, /SQL SERVICE DESIGNER DOCUMENTATION/);
+  assert.match(result.systemPrompt, /\.cmd\.yaml/);
+  assert.match(result.systemPrompt, /stored procedure/i);
 });
 
 let failures = 0;

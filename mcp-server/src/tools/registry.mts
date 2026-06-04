@@ -2,6 +2,7 @@ import type { BridgeClient } from '../ipc/bridgeClient.mts';
 import { listStoredProcedures, listTablesAndViews } from './introspection.mts';
 import { readWorkspaceFiles } from './fileSystem.mts';
 import { readDatabaseFolder } from './changelog.mts';
+import { buildAssistantContext } from './context.mts';
 
 interface RegistryOptions {
   workspaceRoot: string;
@@ -57,6 +58,21 @@ export function createToolRegistry(options: RegistryOptions) {
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     confirmationRequired: false,
     handler: async () => readDatabaseFolder(options.workspaceRoot)
+  });
+
+  register({
+    name: 'build_assistant_context',
+    description: 'Build SSD documentation-grounded context for the VS Code chat participant.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string' },
+        sessionHistory: { type: 'array' }
+      },
+      additionalProperties: false
+    },
+    confirmationRequired: false,
+    handler: async (input) => buildAssistantContext(options.workspaceRoot, input)
   });
 
   return {

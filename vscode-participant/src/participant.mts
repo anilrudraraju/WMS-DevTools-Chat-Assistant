@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { selectCopilotModel } from './mcpClient.mjs';
+import { buildAssistantContext, selectCopilotModel } from './mcpClient.mjs';
 import { loadSession, saveTurn, SESSION_HISTORY_LIMIT } from './sessionStore.mjs';
 
 export function createWmsParticipantHandler(context: vscode.ExtensionContext): vscode.ChatRequestHandler {
@@ -19,14 +19,25 @@ export function createWmsParticipantHandler(context: vscode.ExtensionContext): v
     }
 
     const history = await loadSession(context);
+    let assistantContext: { skill: string; systemPrompt: string };
+    try {
+      assistantContext = await buildAssistantContext({
+        prompt,
+        sessionHistory: history.slice(-SESSION_HISTORY_LIMIT)
+      });
+    } catch (error) {
+      stream.markdown(`I could not load the SQL Service Designer documentation context yet: ${(error as Error).message}`);
+      return;
+    }
+
     const messages = [
       vscode.LanguageModelChatMessage.User([
-        'You are the WMS DevTools assistant for SQL Service Designer.',
-        'Phase 1 is read-only. Do not write files or run SSD/Git commands.',
-        'Keep answers concise and practical.',
+        assistantContext.systemPrompt,
         '',
-        'Recent conversation:',
-        JSON.stringify(history.slice(-SESSION_HISTORY_LIMIT)),
+        '[RESPONSE STYLE]',
+        '- Keep answers concise and practical.',
+        '- When answering documentation questions, prefer the exact SSD terms from the documentation.',
+        '- If the docs do not contain enough information, say that plainly.',
         '',
         `User: ${prompt}`
       ].join('\n'))

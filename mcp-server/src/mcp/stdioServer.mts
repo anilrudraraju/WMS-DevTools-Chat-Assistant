@@ -58,6 +58,8 @@ function inputSchemaToZodShape(inputSchema: unknown): Record<string, z.ZodTypeAn
       shape[key] = z.boolean().optional();
     } else if (type === 'number') {
       shape[key] = z.number().optional();
+    } else if (type === 'array') {
+      shape[key] = z.array(z.unknown()).optional();
     } else {
       shape[key] = z.string().optional();
     }
