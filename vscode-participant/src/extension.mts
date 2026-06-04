@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
-import { startIpcServer } from './ipcServer.mts';
-import { createWmsParticipantHandler } from './participant.mts';
-import { clearSession } from './sessionStore.mts';
+import { startIpcServer } from './ipcServer.mjs';
+import { createWmsParticipantHandler } from './participant.mjs';
+import { clearSession } from './sessionStore.mjs';
 
 export async function activate(context: vscode.ExtensionContext) {
   const participant = vscode.chat.createChatParticipant('wms', createWmsParticipantHandler(context));

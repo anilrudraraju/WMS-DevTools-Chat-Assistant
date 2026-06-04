@@ -10,7 +10,7 @@ const registry = createToolRegistry({ workspaceRoot, bridge });
 if (command === 'list-tools') {
   console.log(JSON.stringify(registry.listTools(), null, 2));
 } else if (command === 'serve') {
-  startStdioMcpServer({ registry, bridge });
+  await startStdioMcpServer({ registry });
 } else {
   console.log('WMS DevTools MCP Server');
   console.log('Commands:');

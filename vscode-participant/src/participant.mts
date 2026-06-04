@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
-import { selectCopilotModel } from './mcpClient.mts';
-import { loadSession, saveTurn, SESSION_HISTORY_LIMIT } from './sessionStore.mts';
+import { selectCopilotModel } from './mcpClient.mjs';
+import { loadSession, saveTurn, SESSION_HISTORY_LIMIT } from './sessionStore.mjs';
 
 export function createWmsParticipantHandler(context: vscode.ExtensionContext): vscode.ChatRequestHandler {
   return async (request, _chatContext, stream, token) => {
