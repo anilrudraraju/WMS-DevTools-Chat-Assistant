@@ -19,7 +19,9 @@ export async function buildAssistantContext(input: {
   prompt: string;
   sessionHistory: unknown[];
 }): Promise<{ skill: string; systemPrompt: string }> {
+  console.log('[WMS DevTools] MCP build_assistant_context call starting');
   const result = await callMcpTool('build_assistant_context', input);
+  console.log('[WMS DevTools] MCP build_assistant_context call returned');
 
   if (!isAssistantContext(result)) {
     throw new Error('MCP server returned an invalid assistant context.');
@@ -31,6 +33,7 @@ export async function buildAssistantContext(input: {
 async function callMcpTool(name: string, args: Record<string, unknown>): Promise<unknown> {
   const workspaceRoot = getWorkspaceRoot();
   const serverPath = path.join(workspaceRoot, 'mcp-server', 'src', 'index.mts');
+  console.log(`[WMS DevTools] Starting MCP server: ${serverPath}`);
   const child = spawn('node', ['--experimental-strip-types', serverPath, 'serve'], {
     cwd: workspaceRoot,
     env: {
@@ -43,19 +46,24 @@ async function callMcpTool(name: string, args: Record<string, unknown>): Promise
   const client = new JsonRpcStdioClient(child);
 
   try {
+    console.log('[WMS DevTools] MCP initialize request');
     await client.request('initialize', {
       protocolVersion: '2024-11-05',
       capabilities: {},
       clientInfo: { name: 'wms-devtools-chat-participant', version: '0.1.0' }
     });
+    console.log('[WMS DevTools] MCP initialized');
     client.notify('notifications/initialized', {});
+    console.log(`[WMS DevTools] MCP tool call request: ${name}`);
     const response = await client.request('tools/call', {
       name,
       arguments: args
     });
+    console.log(`[WMS DevTools] MCP tool call response: ${name}`);
 
     return parseToolResponse(response);
   } finally {
+    console.log('[WMS DevTools] Stopping MCP server');
     child.kill();
   }
 }
@@ -101,7 +109,7 @@ class JsonRpcStdioClient {
     child.stdout.on('data', (chunk: Buffer) => this.read(chunk));
     child.stderr.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf8').trim();
-      if (text) console.warn(`WMS MCP stderr: ${text}`);
+      if (text) console.warn(`[WMS DevTools] MCP stderr: ${text}`);
     });
     child.on('error', (error) => this.rejectAll(error));
     child.on('exit', (code) => {
