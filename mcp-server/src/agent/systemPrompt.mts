@@ -9,6 +9,7 @@ const root = path.resolve(__dirname, '../../..');
 export async function buildSystemPrompt(input: {
   skill: SkillName;
   workspaceSummary?: unknown;
+  databaseSummary?: unknown;
   sessionHistory?: unknown[];
 }) {
   const docs = await safeRead(path.join(root, 'mcp-server/src/docs/ssd-domain.md'));
@@ -33,6 +34,9 @@ export async function buildSystemPrompt(input: {
     '',
     '[WORKSPACE SUMMARY]',
     JSON.stringify(input.workspaceSummary ?? { files: [] }, null, 2),
+    '',
+    '[DATABASE FOLDER SUMMARY]',
+    JSON.stringify(input.databaseSummary ?? { changelogCount: 0, storedProcedures: [], tables: [], views: [], paths: [] }, null, 2),
     '',
     '[SESSION HISTORY]',
     JSON.stringify(history, null, 2)

@@ -8,6 +8,7 @@ import { ToolErrors } from '../src/errors.mts';
 import { readWorkspaceFiles } from '../src/tools/fileSystem.mts';
 import { listStoredProcedures } from '../src/tools/introspection.mts';
 import { createToolRegistry } from '../src/tools/registry.mts';
+import { summarizeDatabaseFolder } from '../src/tools/changelog.mts';
 
 const tests: { name: string; fn: () => Promise<void> | void }[] = [];
 const test = (name: string, fn: () => Promise<void> | void) => tests.push({ name, fn });
@@ -78,6 +79,25 @@ test('listStoredProcedures returns NO_CONNECTION when bridge has no connections'
   assert.deepEqual(await listStoredProcedures(bridge), ToolErrors.noConnection);
 });
 
+test('summarizeDatabaseFolder lists stored procedures from changelog paths', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wms-database-'));
+  const changesetDir = path.join(
+    root,
+    'Database',
+    'SampleDB',
+    'Structure',
+    'Programmability',
+    'Stored Procedures',
+    'Changesets'
+  );
+  await fs.mkdir(changesetDir, { recursive: true });
+  await fs.writeFile(path.join(changesetDir, 'usp_GetUsers.yaml'), 'databaseChangeLog: []');
+
+  const result = await summarizeDatabaseFolder(root);
+  assert.deepEqual(result.storedProcedures, ['usp_GetUsers']);
+  assert.equal(result.changelogCount, 1);
+});
+
 test('Phase 1 registry exposes only read-only tools', () => {
   const bridge = {
     async waitUntilReady() { return true; },
@@ -111,6 +131,7 @@ test('build_assistant_context grounds answers in SSD docs', async () => {
 
   assert.equal(result.skill, 'explain-ssd');
   assert.match(result.systemPrompt, /SQL SERVICE DESIGNER DOCUMENTATION/);
+  assert.match(result.systemPrompt, /DATABASE FOLDER SUMMARY/);
   assert.match(result.systemPrompt, /\.cmd\.yaml/);
   assert.match(result.systemPrompt, /stored procedure/i);
 });

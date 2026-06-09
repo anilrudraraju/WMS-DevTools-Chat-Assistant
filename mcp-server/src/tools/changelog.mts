@@ -10,6 +10,19 @@ export async function readDatabaseFolder(workspaceRoot: string) {
   return { changesets };
 }
 
+export async function summarizeDatabaseFolder(workspaceRoot: string) {
+  const { changesets } = await readDatabaseFolder(workspaceRoot);
+  const paths = changesets.map((changeset) => changeset.path);
+
+  return {
+    changelogCount: paths.length,
+    storedProcedures: namesFromPaths(paths, /\/Stored Procedures\/Changesets\/(.+)\.yaml$/i),
+    tables: namesFromPaths(paths, /\/Tables\/([^/]+)\.yaml$/i),
+    views: namesFromPaths(paths, /\/Views\/Create\/(.+)\.yaml$/i),
+    paths
+  };
+}
+
 async function collectYaml(directory: string, workspaceRoot: string, changesets: { path: string; content: string }[]) {
   let entries;
   try {
@@ -30,4 +43,8 @@ async function collectYaml(directory: string, workspaceRoot: string, changesets:
       });
     }
   }
+}
+
+function namesFromPaths(paths: string[], pattern: RegExp) {
+  return [...new Set(paths.map((filePath) => filePath.match(pattern)?.[1]).filter(Boolean) as string[])].sort();
 }
