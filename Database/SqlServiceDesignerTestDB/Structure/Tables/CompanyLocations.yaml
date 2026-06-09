@@ -1,0 +1,65 @@
+databaseChangeLog:
+- changeSet:
+    id: 28ff3a17-8719-49d2-9771-493efb358789
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    changes:
+    - createTable:
+        columns:
+        - column:
+            autoIncrement: true
+            computed: false
+            constraints:
+              nullable: false
+              primaryKey: true
+              primaryKeyName: PK__CompanyL__3214EC07EDEF2502
+            name: Id
+            type: int
+        - column:
+            computed: false
+            constraints:
+              nullable: false
+            name: LocationName
+            type: nvarchar(100)
+        - column:
+            computed: false
+            name: Address
+            type: nvarchar(255)
+        - column:
+            computed: false
+            name: City
+            type: nvarchar(100)
+        - column:
+            computed: false
+            name: State
+            type: nvarchar(50)
+        - column:
+            computed: false
+            defaultValueComputed: '''USA'''
+            defaultValueConstraintName: DF__CompanyLo__Count__3F466844
+            name: Country
+            type: nvarchar(100)
+        - column:
+            computed: false
+            name: DepartmentId
+            type: int
+        - column:
+            computed: false
+            constraints:
+              nullable: false
+            name: ManagerUserId
+            type: UserID
+        - column:
+            computed: false
+            defaultValue: 'true'
+            defaultValueConstraintName: DF__CompanyLo__IsAct__403A8C7D
+            name: IsActive
+            type: bit
+        - column:
+            computed: false
+            defaultValueComputed: getdate()
+            defaultValueConstraintName: DF__CompanyLo__Creat__412EB0B6
+            name: CreatedDate
+            type: datetime
+        schemaName: dbo
+        tableName: CompanyLocations

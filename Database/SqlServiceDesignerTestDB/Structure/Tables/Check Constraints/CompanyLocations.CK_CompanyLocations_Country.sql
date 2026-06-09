@@ -1,0 +1,2 @@
+ALTER TABLE [dbo].[CompanyLocations] DROP CONSTRAINT IF EXISTS [CK_CompanyLocations_Country];
+ALTER TABLE [dbo].[CompanyLocations] ADD CONSTRAINT [CK_CompanyLocations_Country] CHECK (len([Country])>(0));

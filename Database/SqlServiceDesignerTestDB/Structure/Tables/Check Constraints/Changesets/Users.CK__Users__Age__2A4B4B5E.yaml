@@ -1,0 +1,13 @@
+databaseChangeLog:
+- changeSet:
+    id: e6dd377d-941e-4f9a-9298-0078e7968c1c
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runOnChange: true
+    changes:
+    - sqlFile:
+        path: ../Users.CK__Users__Age__2A4B4B5E.sql
+        relativeToChangelogFile: true
+        splitStatements: false
+        stripComments: false
+

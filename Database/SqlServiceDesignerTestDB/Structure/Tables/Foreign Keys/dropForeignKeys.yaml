@@ -1,0 +1,13 @@
+databaseChangeLog:
+- changeSet:
+    id: ff32fedb-4e9e-4092-a05a-814ce428370f
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runAlways: true
+    changes:
+    - sqlFile:
+        path: drop-foreign-keys.sql
+        relativeToChangelogFile: true
+        splitStatements: false
+        stripComments: false
+

@@ -1,0 +1,2 @@
+ALTER TABLE [dbo].[Products] DROP CONSTRAINT IF EXISTS [CK_Products_Category];
+ALTER TABLE [dbo].[Products] ADD CONSTRAINT [CK_Products_Category] CHECK ([Category]='Other' OR [Category]='Books' OR [Category]='Food' OR [Category]='Clothing' OR [Category]='Furniture' OR [Category]='Electronics');

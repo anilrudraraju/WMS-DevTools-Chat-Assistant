@@ -1,0 +1,18 @@
+databaseChangeLog:
+- changeSet:
+    id: d216075b-2c73-4630-a3b2-5a271975e2b1
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runAlways: true
+    changes:
+    - createView:
+        fullDefinition: false
+        schemaName: dbo
+        selectQuery: "SELECT \n    d.Id AS DepartmentId,\n    d.Name AS DepartmentName,\n\
+          \    COUNT(u.Id) AS TotalUsers,\n    COUNT(CASE WHEN u.IsActive = 1 THEN\
+          \ 1 END) AS ActiveUsers,\n    AVG(u.Salary) AS AverageSalary,\n    MAX(u.Salary)\
+          \ AS MaxSalary,\n    MIN(u.Salary) AS MinSalary,\n    COUNT(o.Id) AS TotalDepartmentOrders\n\
+          FROM Departments d\nLEFT JOIN Users u ON d.Id = u.DepartmentId\nLEFT JOIN\
+          \ Orders o ON u.Id = o.UserId\nGROUP BY d.Id, d.Name;"
+        viewName: vw_UserDepartmentSummary
+

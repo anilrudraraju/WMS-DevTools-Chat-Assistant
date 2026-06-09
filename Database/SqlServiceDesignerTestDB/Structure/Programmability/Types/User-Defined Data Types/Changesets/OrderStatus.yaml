@@ -1,0 +1,13 @@
+databaseChangeLog:
+- changeSet:
+    id: ab89332a-1704-4b9c-8111-6c4e4074ebc1
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runOnChange: true
+    changes:
+    - sqlFile:
+        path: ../OrderStatus.sql
+        relativeToChangelogFile: true
+        splitStatements: false
+        stripComments: false
+

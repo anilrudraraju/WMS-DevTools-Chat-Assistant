@@ -1,0 +1,21 @@
+databaseChangeLog:
+- changeSet:
+    id: d5172e5b-ac84-4b40-99c4-dd2d494494d1
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runAlways: true
+    changes:
+    - addForeignKeyConstraint:
+        baseColumnNames: ProductId
+        baseTableName: Orders
+        baseTableSchemaName: dbo
+        constraintName: FK__Orders__ProductI__38996AB5
+        deferrable: false
+        initiallyDeferred: false
+        onDelete: NO ACTION
+        onUpdate: NO ACTION
+        referencedColumnNames: Id
+        referencedTableName: Products
+        referencedTableSchemaName: dbo
+        validate: true
+

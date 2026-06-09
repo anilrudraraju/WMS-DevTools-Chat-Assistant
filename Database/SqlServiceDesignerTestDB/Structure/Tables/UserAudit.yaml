@@ -1,0 +1,47 @@
+databaseChangeLog:
+- changeSet:
+    id: d1d7f1b8-5616-4ef1-bfe5-d14df42a82e2
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    changes:
+    - createTable:
+        columns:
+        - column:
+            autoIncrement: true
+            computed: false
+            constraints:
+              nullable: false
+              primaryKey: true
+              primaryKeyName: PK__UserAudi__3214EC0711D22DDE
+            name: Id
+            type: int
+        - column:
+            computed: false
+            name: UserId
+            type: int
+        - column:
+            computed: false
+            name: Action
+            type: nvarchar(100)
+        - column:
+            computed: false
+            name: OldValues
+            type: nvarchar(MAX)
+        - column:
+            computed: false
+            name: NewValues
+            type: nvarchar(MAX)
+        - column:
+            computed: false
+            defaultValueComputed: getdate()
+            defaultValueConstraintName: DF__UserAudit__Audit__3B75D760
+            name: AuditDate
+            type: datetime
+        - column:
+            computed: false
+            defaultValueComputed: NEXT VALUE FOR [seq_AuditID]
+            defaultValueConstraintName: DF__UserAudit__Audit__3C69FB99
+            name: AuditSequence
+            type: int
+        schemaName: dbo
+        tableName: UserAudit

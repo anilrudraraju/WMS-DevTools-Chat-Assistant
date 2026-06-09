@@ -1,0 +1,77 @@
+databaseChangeLog:
+- changeSet:
+    id: 9f8b2b51-07dc-4aee-b707-dab31745221a
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    changes:
+    - createTable:
+        columns:
+        - column:
+            autoIncrement: true
+            computed: false
+            constraints:
+              nullable: false
+              primaryKey: true
+              primaryKeyName: PK__DataType__3214EC07D4A42D89
+            name: Id
+            type: int
+        - column:
+            computed: false
+            name: StringField
+            type: nvarchar(100)
+        - column:
+            computed: false
+            name: BoolField
+            type: bit
+        - column:
+            computed: false
+            name: CharField
+            type: char(1)
+        - column:
+            computed: false
+            name: DateTimeField
+            type: datetime
+        - column:
+            computed: false
+            name: GuidField
+            type: uniqueidentifier
+        - column:
+            computed: false
+            name: SByteField
+            type: smallint
+        - column:
+            computed: false
+            name: ByteField
+            type: tinyint
+        - column:
+            computed: false
+            name: ShortField
+            type: smallint
+        - column:
+            computed: false
+            name: IntField
+            type: int
+        - column:
+            computed: false
+            name: LongField
+            type: bigint
+        - column:
+            computed: false
+            name: FloatField
+            type: float(24)
+        - column:
+            computed: false
+            name: DoubleField
+            type: float(53)
+        - column:
+            computed: false
+            name: DecimalField
+            type: decimal(18, 4)
+        - column:
+            computed: false
+            defaultValueComputed: getdate()
+            defaultValueConstraintName: DF__DataTypeT__Creat__45F365D3
+            name: CreatedDate
+            type: datetime
+        schemaName: dbo
+        tableName: DataTypeTest

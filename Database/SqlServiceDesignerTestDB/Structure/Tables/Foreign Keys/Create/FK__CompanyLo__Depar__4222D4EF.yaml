@@ -1,0 +1,21 @@
+databaseChangeLog:
+- changeSet:
+    id: 65e6c25a-a3e5-41c7-85ce-32e7e770fb5c
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runAlways: true
+    changes:
+    - addForeignKeyConstraint:
+        baseColumnNames: DepartmentId
+        baseTableName: CompanyLocations
+        baseTableSchemaName: dbo
+        constraintName: FK__CompanyLo__Depar__4222D4EF
+        deferrable: false
+        initiallyDeferred: false
+        onDelete: NO ACTION
+        onUpdate: NO ACTION
+        referencedColumnNames: Id
+        referencedTableName: Departments
+        referencedTableSchemaName: dbo
+        validate: true
+

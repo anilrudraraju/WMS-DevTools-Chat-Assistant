@@ -1,0 +1,13 @@
+databaseChangeLog:
+- changeSet:
+    id: b00b4673-d60b-490d-a5d1-af1fd1bf158a
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runOnChange: true
+    changes:
+    - sqlFile:
+        path: ../fn_CalculateUserBonus.sql
+        relativeToChangelogFile: true
+        splitStatements: false
+        stripComments: false
+

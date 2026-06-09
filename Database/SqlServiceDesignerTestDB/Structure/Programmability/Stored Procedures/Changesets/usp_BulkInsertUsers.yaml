@@ -1,0 +1,13 @@
+databaseChangeLog:
+- changeSet:
+    id: 570ddbbb-a69d-4d2b-ad12-2746f4b4755c
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runOnChange: true
+    changes:
+    - sqlFile:
+        path: ../usp_BulkInsertUsers.sql
+        relativeToChangelogFile: true
+        splitStatements: false
+        stripComments: false
+

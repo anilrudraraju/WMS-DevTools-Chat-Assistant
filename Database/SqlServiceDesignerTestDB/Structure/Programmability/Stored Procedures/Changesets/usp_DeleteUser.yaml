@@ -1,0 +1,13 @@
+databaseChangeLog:
+- changeSet:
+    id: 1bd7db24-ad0b-460b-bea2-be3e104a771f
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runOnChange: true
+    changes:
+    - sqlFile:
+        path: ../usp_DeleteUser.sql
+        relativeToChangelogFile: true
+        splitStatements: false
+        stripComments: false
+

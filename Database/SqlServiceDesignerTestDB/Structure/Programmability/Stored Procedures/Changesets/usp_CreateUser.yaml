@@ -1,0 +1,13 @@
+databaseChangeLog:
+- changeSet:
+    id: 9d5d6258-54d8-42ba-8f78-179a0d197343
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runOnChange: true
+    changes:
+    - sqlFile:
+        path: ../usp_CreateUser.sql
+        relativeToChangelogFile: true
+        splitStatements: false
+        stripComments: false
+

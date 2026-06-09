@@ -1,0 +1,4 @@
+projectName: WMS-DevTools-Chat-Assistant
+infiosExtension: sql-sd
+infiosExtensionVersion: 0.9.0
+databaseName: SqlServiceDesignerTestDB

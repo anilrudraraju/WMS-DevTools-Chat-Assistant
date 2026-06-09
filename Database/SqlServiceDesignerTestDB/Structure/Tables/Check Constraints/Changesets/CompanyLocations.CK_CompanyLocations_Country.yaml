@@ -1,0 +1,13 @@
+databaseChangeLog:
+- changeSet:
+    id: 060a45b8-1fb0-4fc2-b470-45e31197226b
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runOnChange: true
+    changes:
+    - sqlFile:
+        path: ../CompanyLocations.CK_CompanyLocations_Country.sql
+        relativeToChangelogFile: true
+        splitStatements: false
+        stripComments: false
+
