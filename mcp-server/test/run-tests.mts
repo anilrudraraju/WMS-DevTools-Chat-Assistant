@@ -9,6 +9,7 @@ import { readWorkspaceFiles } from '../src/tools/fileSystem.mts';
 import { listStoredProcedures } from '../src/tools/introspection.mts';
 import { createToolRegistry } from '../src/tools/registry.mts';
 import { summarizeDatabaseFolder } from '../src/tools/changelog.mts';
+import { mapSqlTypeToSsd, planApiFromSqlObject } from '../src/tools/apiPlanner.mts';
 
 const tests: { name: string; fn: () => Promise<void> | void }[] = [];
 const test = (name: string, fn: () => Promise<void> | void) => tests.push({ name, fn });
@@ -98,7 +99,7 @@ test('summarizeDatabaseFolder lists stored procedures from changelog paths', asy
   assert.equal(result.changelogCount, 1);
 });
 
-test('Phase 1 registry exposes only read-only tools', () => {
+test('registry exposes read-only tools plus Phase 2A planner, but no write tools', () => {
   const bridge = {
     async waitUntilReady() { return true; },
     async execute() { return []; }
@@ -110,12 +111,115 @@ test('Phase 1 registry exposes only read-only tools', () => {
     'build_assistant_context',
     'list_stored_procedures',
     'list_tables_and_views',
+    'plan_api_from_sql_object',
     'read_database_folder',
     'read_workspace_files'
   ]);
   assert.equal(registry.getTool('write_yaml_file'), undefined);
   assert.equal(registry.getTool('run_ssd_command'), undefined);
   assert.equal(registry.getTool('git_stage_and_commit'), undefined);
+});
+
+test('mapSqlTypeToSsd maps common SQL Server types to SSD types', () => {
+  assert.deepEqual(mapSqlTypeToSsd({ name: 'isActive', type: 'bit' }), { type: 'bool' });
+  assert.deepEqual(mapSqlTypeToSsd({ name: 'createdAt', type: 'datetime2' }), { type: 'DateTime' });
+  assert.deepEqual(mapSqlTypeToSsd({ name: 'username', type: 'nvarchar', maxLength: 100 }), {
+    type: 'string',
+    validation: { maxLength: 100 }
+  });
+  assert.deepEqual(mapSqlTypeToSsd({ name: 'amount', type: 'decimal', precision: 10, scale: 2 }), {
+    type: 'decimal',
+    validation: { precision: 10, scale: 2 }
+  });
+});
+
+test('planApiFromSqlObject creates a read-only view API plan with type mappings', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wms-api-plan-'));
+  const bridge = fakeBridge({
+    tableRows: [
+      {
+        schema_name: 'dbo',
+        table_name: 'vw_ActiveUsers',
+        type_desc: 'VIEW',
+        column_name: 'userId',
+        column_type: 'int',
+        max_length: 4,
+        precision: 10,
+        scale: 0,
+        is_nullable: false
+      },
+      {
+        schema_name: 'dbo',
+        table_name: 'vw_ActiveUsers',
+        type_desc: 'VIEW',
+        column_name: 'username',
+        column_type: 'nvarchar',
+        max_length: 200,
+        precision: 0,
+        scale: 0,
+        is_nullable: false
+      },
+      {
+        schema_name: 'dbo',
+        table_name: 'vw_ActiveUsers',
+        type_desc: 'VIEW',
+        column_name: 'isActive',
+        column_type: 'bit',
+        max_length: 1,
+        precision: 1,
+        scale: 0,
+        is_nullable: false
+      }
+    ]
+  });
+
+  const result = await planApiFromSqlObject(root, bridge, {
+    sqlObjectType: 'view',
+    schema: 'dbo',
+    name: 'vw_ActiveUsers',
+    route: '/api/users'
+  }) as any;
+
+  assert.equal(result.plan.apiName, 'ActiveUsers');
+  assert.equal(result.plan.route, '/api/users');
+  assert.equal(result.plan.method, 'GET');
+  assert.deepEqual(result.typeMapping.map((entry: any) => [entry.sqlField, entry.ssdType]), [
+    ['userId', 'int'],
+    ['username', 'string'],
+    ['isActive', 'bool']
+  ]);
+  assert.match(result.plan.filesToCreate[0].preview, /type: string/);
+  assert.match(result.plan.filesToCreate[0].preview, /maxLength: 100/);
+});
+
+test('planApiFromSqlObject warns for mutating stored procedures', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wms-proc-plan-'));
+  const bridge = fakeBridge({
+    procedureRows: [
+      {
+        schema_name: 'dbo',
+        name: 'usp_DeleteUser',
+        param_name: '@userId',
+        param_type: 'int',
+        max_length: 4,
+        precision: 10,
+        scale: 0,
+        is_output: false
+      }
+    ]
+  });
+
+  const result = await planApiFromSqlObject(root, bridge, {
+    sqlObjectType: 'storedProcedure',
+    schema: 'dbo',
+    name: 'usp_DeleteUser'
+  }) as any;
+
+  assert.equal(result.plan.method, 'POST');
+  assert.match(result.warnings[0], /write operation/i);
+  assert.deepEqual(result.typeMapping.map((entry: any) => [entry.sqlParam, entry.source, entry.ssdType]), [
+    ['@userId', 'body', 'int']
+  ]);
 });
 
 test('build_assistant_context grounds answers in SSD docs', async () => {
@@ -150,3 +254,21 @@ for (const { name, fn } of tests) {
 
 if (failures > 0) process.exitCode = 1;
 else console.log(`\n${tests.length} tests passed.`);
+
+function fakeBridge({ tableRows = [], procedureRows = [] }: {
+  tableRows?: Record<string, unknown>[];
+  procedureRows?: Record<string, unknown>[];
+}) {
+  return {
+    async waitUntilReady() { return true; },
+    async execute(command: string, args?: unknown[]) {
+      if (command === 'mssql.getConnections') return [{ id: 'test' }];
+      if (command === 'mssql.runQuery') {
+        const sql = String((args ?? [])[0] ?? '');
+        if (sql.includes('sys.procedures')) return procedureRows;
+        if (sql.includes('sys.objects')) return tableRows;
+      }
+      return [];
+    }
+  };
+}

@@ -3,6 +3,7 @@ import { listStoredProcedures, listTablesAndViews } from './introspection.mts';
 import { readWorkspaceFiles } from './fileSystem.mts';
 import { readDatabaseFolder } from './changelog.mts';
 import { buildAssistantContext } from './context.mts';
+import { planApiFromSqlObject } from './apiPlanner.mts';
 
 interface RegistryOptions {
   workspaceRoot: string;
@@ -75,6 +76,25 @@ export function createToolRegistry(options: RegistryOptions) {
     handler: async (input) => buildAssistantContext(options.workspaceRoot, input)
   });
 
+  register({
+    name: 'plan_api_from_sql_object',
+    description: 'Create a read-only API generation plan for a table, view, or stored procedure. Does not write files.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sqlObjectType: { type: 'string' },
+        schema: { type: 'string' },
+        name: { type: 'string' },
+        apiName: { type: 'string' },
+        route: { type: 'string' },
+        method: { type: 'string' }
+      },
+      additionalProperties: false
+    },
+    confirmationRequired: false,
+    handler: async (input) => planApiFromSqlObject(options.workspaceRoot, options.bridge, input)
+  });
+
   return {
     getTool(name: string) {
       return tools.get(name);
@@ -84,7 +104,7 @@ export function createToolRegistry(options: RegistryOptions) {
     },
     async callTool(name: string, input: Record<string, unknown> = {}) {
       const tool = tools.get(name);
-      if (!tool) throw new Error(`Tool is not registered in Phase 1: ${name}`);
+      if (!tool) throw new Error(`Tool is not registered: ${name}`);
       return tool.handler(input);
     }
   };

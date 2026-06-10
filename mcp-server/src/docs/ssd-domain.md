@@ -1,5 +1,133 @@
 # SQL Service Designer Documentation
 
+## WMS DevTools Assistant Addendum: SQL Server to SSD Type Mapping
+
+When generating or planning SQL Service Designer YAML, map SQL Server types to SSD field types. Never use SQL Server type names directly in `.mdl.yaml` or `.cmd.yaml` files.
+
+| SQL Server type | SSD type | Validation to extract |
+|---|---|---|
+| `int` | `int` | none |
+| `bigint` | `long` | none |
+| `smallint` | `short` | none |
+| `tinyint` | `byte` | none |
+| `bit` | `bool` | none |
+| `decimal(p,s)`, `numeric(p,s)` | `decimal` | `precision: p`, `scale: s` |
+| `float` | `double` | none |
+| `real` | `float` | none |
+| `nvarchar(n)`, `varchar(n)`, `char(n)`, `nchar(n)` | `string` | `maxLength: n`; omit for `max` |
+| `nvarchar(max)`, `varchar(max)`, `text`, `ntext` | `string` | none |
+| `datetime`, `datetime2`, `date`, `smalldatetime` | `DateTime` | none |
+| `uniqueidentifier` | `Guid` | none |
+| `money`, `smallmoney` | `decimal` | `precision: 19`, `scale: 4` |
+| `binary`, `varbinary`, `xml`, `sysname` | `string` | none |
+
+Common mistakes to avoid:
+
+```yaml
+## WRONG - SQL Server type names must not appear in SSD YAML
+fields:
+  username:
+    type: nvarchar
+  isActive:
+    type: bit
+  createdAt:
+    type: datetime2
+```
+
+```yaml
+## CORRECT
+fields:
+  username:
+    type: string
+  isActive:
+    type: bool
+  createdAt:
+    type: DateTime
+```
+
+## WMS DevTools Assistant Addendum: Correct YAML Examples
+
+```yaml
+## Correct .mdl.yaml example
+# Input: table dbo.Users with columns userId(int), username(nvarchar 100), isActive(bit)
+name: User
+displayName: "User"
+fields:
+  userId:
+    displayName: "User ID"
+    type: int
+  username:
+    displayName: "Username"
+    type: string
+    validation:
+      maxLength: 100
+  isActive:
+    displayName: "Is Active"
+    type: bool
+```
+
+```yaml
+## Correct .cmd.yaml example
+# Input: usp_GetUsersByFilter(@tenantId int, @isActive bit, @correlationId nvarchar(36))
+# Note: tenantId is a path param, correlationId is a header
+name: GetUsersByFilter
+displayName: "Get Users By Filter"
+method: POST
+storedProcedure: usp_GetUsersByFilter
+model: User
+parameters:
+  tenantId:
+    displayName: "Tenant ID"
+    source: path
+    type: int
+  isActive:
+    displayName: "Is Active"
+    source: body
+    type: bool
+  correlationId:
+    displayName: "Correlation ID"
+    sourceName: X-Correlation-ID
+    source: header
+    type: string
+```
+
+```yaml
+## Correct .qry.yaml example
+# Input: view dbo.vw_ActiveUsers
+name: GetActiveUsers
+displayName: "Get Active Users"
+target: vw_ActiveUsers
+model: User
+```
+
+```yaml
+## Correct .ctl.yaml example
+name: UserController
+displayName: "User"
+route: users
+operations:
+  - GetUsersByFilter
+  - GetActiveUsers
+```
+
+```yaml
+## WRONG - do not generate this
+name: GetUsers
+method: GET
+parameters:
+  userId:
+    type: integer
+    required: true
+
+## CORRECT
+name: GetUsers
+method: POST
+parameters:
+  userId:
+    source: body
+    type: int
+```
+
 SQL Service Designer — Documentation 
 
  

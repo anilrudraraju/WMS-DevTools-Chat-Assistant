@@ -14,6 +14,6 @@ if (command === 'list-tools') {
 } else {
   console.log('WMS DevTools MCP Server');
   console.log('Commands:');
-  console.log('  list-tools  Print Phase 1 read-only tools');
+  console.log('  list-tools  Print registered MCP tools');
   console.log('  serve       Start stdio MCP server');
 }
