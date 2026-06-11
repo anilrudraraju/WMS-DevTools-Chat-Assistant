@@ -42,7 +42,7 @@ export async function runWmsAgentLoop(input: {
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
       input.log(`agent loop round ${round + 1}: sending request with ${lmTools.length} tools`);
-      emitActivity(input, `I’m checking the request with Copilot, round ${round + 1}.`);
+      emitActivity(input, `I am checking the request with Copilot, round ${round + 1}.`);
       const response = await input.model.sendRequest(messages, {
         tools: lmTools,
         toolMode: vscode.LanguageModelChatToolMode.Auto
@@ -73,19 +73,44 @@ export async function runWmsAgentLoop(input: {
       const toolResults: Array<{ name: string; input: Record<string, unknown>; result: unknown }> = [];
       const toolResultParts: vscode.LanguageModelToolResultPart[] = [];
       for (const toolCall of toolCalls) {
-        const activityMessage = toolCall.name === 'plan_api_from_sql_object'
-          ? `Planning API for ${(toolCall.input as any)?.name ?? 'SQL object'}...`
-          : toolCall.name === 'list_tables_and_views'
-            ? 'Fetching live schema from bridge...'
-            : toolCall.name === 'list_stored_procedures'
-              ? 'Fetching stored procedures from bridge...'
-              : `Calling ${toolCall.name}...`;
-        emitActivity(input, activityMessage);
+        const objectName = (toolCall.input as any)?.name;
+        const preMessage =
+          toolCall.name === 'plan_api_from_sql_object'
+            ? `Let me put together an API plan for ${objectName ?? 'that SQL object'}.`
+            : toolCall.name === 'list_tables_and_views'
+              ? "Let me look up the tables and views - I'll ask the bridge for the live schema."
+              : toolCall.name === 'list_stored_procedures'
+                ? 'Let me pull the stored procedures from the live database.'
+                : toolCall.name === 'read_workspace_files'
+                  ? "First, let me check what's already in your workspace."
+                  : toolCall.name === 'write_workspace_files'
+                    ? "Now I'll write those files into your workspace."
+                    : `Let me call ${toolCall.name} to gather what I need.`;
+        emitActivity(input, preMessage);
         input.log(`calling MCP tool: ${toolCall.name}`);
         const result = await safeCallTool(async () => session.callTool(toolCall.name, asRecord(toolCall.input)));
         toolResults.push({ name: toolCall.name, input: asRecord(toolCall.input), result });
-        emitActivity(input, `That result is back from ${toolCall.name}.`);
-        emitPlanSteps(input, result);
+        const postMessage =
+          toolCall.name === 'plan_api_from_sql_object'
+            ? `Good - I've got a plan ready for ${objectName ?? 'that SQL object'}.`
+            : toolCall.name === 'list_tables_and_views'
+              ? `Got it - I found ${(result as any)?.tables?.length ?? 0} table(s) and view(s).`
+              : toolCall.name === 'list_stored_procedures'
+                ? `Got it - I found ${(result as any)?.procedures?.length ?? 0} stored procedure(s).`
+                : toolCall.name === 'read_workspace_files'
+                  ? `Okay, I've read ${(result as any)?.files?.length ?? 0} existing file(s) in the workspace.`
+                  : toolCall.name === 'write_workspace_files'
+                    ? 'Done - the files are written.'
+                    : `Okay, ${toolCall.name} came back with what I needed.`;
+        emitActivity(input, postMessage);
+        const planSteps = (result as any)?.plan?.steps;
+        if (Array.isArray(planSteps) && planSteps.length > 0) {
+          input.stream.markdown(`\nHere\'s what I worked through:\n`);
+          for (const step of planSteps) {
+            input.stream.markdown(`\n- ${step}`);
+          }
+          input.stream.markdown(`\n`);
+        }
         emitToolResultPreview(input, toolCall.name, result);
         toolResultParts.push(new vscode.LanguageModelToolResultPart(toolCall.callId, [
           new vscode.LanguageModelTextPart(JSON.stringify(result, null, 2))
@@ -96,7 +121,7 @@ export async function runWmsAgentLoop(input: {
       const needsMoreTools = toolResults.some((entry) => isLikelyIncompleteToolResult(entry.result));
 
       if (needsMoreTools) {
-        emitActivity(input, 'I still need a little more context, so I’m taking another pass.');
+        emitActivity(input, 'I still need a little more context, so I am taking another pass.');
         continue;
       }
 
@@ -134,20 +159,8 @@ function emitActivity(input: {
   log: (message: string) => void;
 }, message: string) {
   input.stream.progress(message);
-  input.stream.markdown(`\n> 🔄 ${message}\n`);
+  input.stream.markdown(`\n_${message}_\n`);
   input.log(`activity: ${message}`);
-}
-
-function emitPlanSteps(input: {
-  stream: vscode.ChatResponseStream;
-  log: (message: string) => void;
-}, result: unknown) {
-  const plan = result && typeof result === 'object' ? (result as Record<string, unknown>).plan : undefined;
-  const steps = plan && typeof plan === 'object' ? (plan as Record<string, unknown>).steps : undefined;
-  if (!Array.isArray(steps) || steps.length === 0) return;
-  for (const step of steps) {
-    input.stream.markdown(`\n> ✅ ${String(step)}\n`);
-  }
 }
 
 function emitToolResultPreview(input: {
