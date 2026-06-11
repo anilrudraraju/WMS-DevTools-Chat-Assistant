@@ -70,19 +70,46 @@ export async function runWmsAgentLoop(input: {
       input.log(`agent loop round ${round + 1}: ${toolCalls.length} tool call(s) requested`);
       messages.push(vscode.LanguageModelChatMessage.Assistant(responseParts));
 
+      const toolResults: Array<{ name: string; input: Record<string, unknown>; result: unknown }> = [];
       const toolResultParts: vscode.LanguageModelToolResultPart[] = [];
       for (const toolCall of toolCalls) {
         input.stream.progress(`Calling MCP tool: ${toolCall.name}`);
         input.log(`calling MCP tool: ${toolCall.name}`);
         const result = await safeCallTool(async () => session.callTool(toolCall.name, asRecord(toolCall.input)));
+        toolResults.push({ name: toolCall.name, input: asRecord(toolCall.input), result });
         input.stream.progress(`MCP tool returned: ${toolCall.name}`);
         toolResultParts.push(new vscode.LanguageModelToolResultPart(toolCall.callId, [
           new vscode.LanguageModelTextPart(JSON.stringify(result, null, 2))
         ]));
       }
 
-      input.stream.progress('Handing tool results back to Copilot...');
       messages.push(vscode.LanguageModelChatMessage.User(toolResultParts));
+      const needsMoreTools = toolResults.some((entry) => isLikelyIncompleteToolResult(entry.result));
+
+      if (needsMoreTools) {
+        input.stream.progress('Tool results still look incomplete; continuing the loop...');
+        continue;
+      }
+
+      input.stream.progress('Finalizing answer from tool results...');
+      const finalResponse = await input.model.sendRequest([
+        ...messages,
+        vscode.LanguageModelChatMessage.User([
+          'Use the tool results above to answer the user now.',
+          'Do not call any more tools.',
+          'Keep the response concise and practical.',
+          `User: ${input.prompt}`
+        ].join('\n'))
+      ], undefined, input.token);
+
+      let finalText = '';
+      for await (const chunk of finalResponse.stream) {
+        if (chunk instanceof vscode.LanguageModelTextPart) {
+          finalText += chunk.value;
+          input.stream.markdown(chunk.value);
+        }
+      }
+      return finalText;
     }
 
     const message = 'I reached the tool-call limit before producing a final answer. Please try a narrower request.';
@@ -106,6 +133,21 @@ function toLanguageModelTools(tools: McpToolDefinition[]): vscode.LanguageModelC
 function asRecord(value: object): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   return value as Record<string, unknown>;
+}
+
+function isLikelyIncompleteToolResult(result: unknown): boolean {
+  if (!result || typeof result !== 'object') return false;
+  const record = result as Record<string, unknown>;
+  if (typeof record.error === 'string') return true;
+  if (record.complete === false) return true;
+  if (record.ok === false) return true;
+  const missing = record.missing;
+  if (Array.isArray(missing) && missing.length > 0) return true;
+  const questions = record.questions;
+  if (Array.isArray(questions) && questions.length > 0) return true;
+  const needsMoreInfo = record.needsMoreInfo;
+  if (Array.isArray(needsMoreInfo) && needsMoreInfo.length > 0) return true;
+  return false;
 }
 
 async function safeCallTool(call: () => Promise<unknown>) {
