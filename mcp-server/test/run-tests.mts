@@ -210,6 +210,11 @@ test('planApiFromSqlObject falls back to Database YAML when live DB is unavailab
 
   assert.equal(result.plan.apiName, 'ActiveUsersWithOrders');
   assert.equal(result.plan.method, 'GET');
+  assert.equal(result.plan.filesToCreate.find((file: any) => file.type === 'model').path, 'MixedVerbsCRUD/models/ActiveUsersWithOrders.mdl.yaml');
+  assert.equal(result.plan.filesToCreate.find((file: any) => file.type === 'query').path, 'MixedVerbsCRUD/query/GetActiveUsersWithOrders.qry.yaml');
+  assert.equal(result.plan.filesToCreate.find((file: any) => file.type === 'controller').path, 'MixedVerbsCRUD/controller/ActiveUsersWithOrdersController.ctl.yaml');
+  assert.match(result.plan.filesToCreate.find((file: any) => file.type === 'query').preview, /model: ActiveUsersWithOrders/);
+  assert.match(result.plan.filesToCreate.find((file: any) => file.type === 'controller').preview, /name: ActiveUsersWithOrdersController/);
   assert.match(result.warnings.join('\n'), /inferred from SQL Service Designer changelog YAML files/);
   assert.deepEqual(result.typeMapping.map((entry: any) => [entry.sqlField, entry.sqlType, entry.ssdType]), [
     ['UserId', 'int', 'int'],

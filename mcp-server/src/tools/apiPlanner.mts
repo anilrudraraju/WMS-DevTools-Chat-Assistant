@@ -138,7 +138,7 @@ export function mapSqlTypeToSsd(column: ColumnLike) {
 
 function buildTableOrViewPlan(sqlObject: SqlObjectLike, workspace: WorkspaceSummary, input: PlanInput) {
   const apiName = toPascalCase(input.apiName || stripKnownPrefix(sqlObject.name));
-  const modelName = singularize(apiName);
+  const modelName = apiName;
   const queryName = apiName.startsWith('Get') ? apiName : `Get${apiName}`;
   const controllerName = `${modelName}Controller`;
   const route = normalizeRoute(input.route || toKebabCase(apiName));
