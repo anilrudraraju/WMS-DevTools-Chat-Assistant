@@ -1,3 +1,5 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import type { BridgeClient } from '../ipc/bridgeClient.mts';
 import { isToolError } from '../errors.mts';
 import { readWorkspaceFiles } from './fileSystem.mts';
@@ -22,6 +24,15 @@ interface ColumnLike {
   scale?: number;
   nullable?: boolean;
   direction?: string;
+}
+
+interface SqlObjectLike {
+  schema: string;
+  name: string;
+  type: 'table' | 'view';
+  columns: ColumnLike[];
+  source?: 'database' | 'workspace';
+  fallbackWarnings?: string[];
 }
 
 interface WorkspaceSummary {
@@ -74,9 +85,15 @@ export async function planApiFromSqlObject(
   }
 
   const objects = await listTablesAndViews(bridge);
-  if (isToolError(objects)) return objects;
+  if (isToolError(objects)) {
+    const fallback = await readSqlObjectFromWorkspace(workspaceRoot, sqlObjectType, schema, name);
+    if (fallback) return buildTableOrViewPlan(fallback, workspace, input);
+    return objects;
+  }
   const sqlObject = findTableOrView(objects, sqlObjectType, schema, name);
   if (!sqlObject) {
+    const fallback = await readSqlObjectFromWorkspace(workspaceRoot, sqlObjectType, schema, name);
+    if (fallback) return buildTableOrViewPlan(fallback, workspace, input);
     return {
       plan: null,
       typeMapping: [],
@@ -119,7 +136,7 @@ export function mapSqlTypeToSsd(column: ColumnLike) {
   return { type: 'string' };
 }
 
-function buildTableOrViewPlan(sqlObject: any, workspace: WorkspaceSummary, input: PlanInput) {
+function buildTableOrViewPlan(sqlObject: SqlObjectLike, workspace: WorkspaceSummary, input: PlanInput) {
   const apiName = toPascalCase(input.apiName || stripKnownPrefix(sqlObject.name));
   const modelName = singularize(apiName);
   const queryName = apiName.startsWith('Get') ? apiName : `Get${apiName}`;
@@ -181,8 +198,214 @@ function buildTableOrViewPlan(sqlObject: any, workspace: WorkspaceSummary, input
     },
     typeMapping,
     questions: input.route ? [] : [`I suggested /api/${route}. Confirm this route before file generation.`],
-    warnings: method !== 'GET' ? ['Tables and views should use GET query endpoints in Phase 2B.'] : []
+    warnings: [
+      ...(sqlObject.fallbackWarnings ?? []),
+      ...(method !== 'GET' ? ['Tables and views should use GET query endpoints in Phase 2B.'] : [])
+    ]
   };
+}
+
+async function readSqlObjectFromWorkspace(
+  workspaceRoot: string,
+  sqlObjectType: 'table' | 'view',
+  schema: string,
+  name: string
+): Promise<SqlObjectLike | undefined> {
+  const databaseRoot = path.join(workspaceRoot, 'Database');
+  const tables = await readTablesFromWorkspace(databaseRoot);
+  if (sqlObjectType === 'table') {
+    const table = tables.find((candidate) => same(candidate.name, name) && same(candidate.schema, schema));
+    return table
+      ? {
+          ...table,
+          source: 'workspace',
+          fallbackWarnings: ['Live DB introspection is unavailable, so this plan was inferred from SQL Service Designer table YAML files.']
+        }
+      : undefined;
+  }
+
+  const view = await readViewFromWorkspace(databaseRoot, schema, name, tables);
+  return view
+    ? {
+        ...view,
+        source: 'workspace',
+        fallbackWarnings: [
+          'Live DB introspection is unavailable, so this plan was inferred from SQL Service Designer changelog YAML files.',
+          'View nullable behavior and derived aggregate result shapes should be validated against the live database before writing files.'
+        ]
+      }
+    : undefined;
+}
+
+async function readTablesFromWorkspace(databaseRoot: string): Promise<SqlObjectLike[]> {
+  const tableFiles = await findFiles(databaseRoot, (filePath) =>
+    filePath.replaceAll(path.sep, '/').includes('/Structure/Tables/')
+    && filePath.endsWith('.yaml')
+    && !filePath.replaceAll(path.sep, '/').includes('/Changesets/')
+  );
+  const tables = [];
+  for (const filePath of tableFiles) {
+    const content = await fs.readFile(filePath, 'utf8');
+    const table = parseCreateTableYaml(content);
+    if (table) tables.push(table);
+  }
+  return tables;
+}
+
+async function readViewFromWorkspace(
+  databaseRoot: string,
+  schema: string,
+  name: string,
+  tables: SqlObjectLike[]
+): Promise<SqlObjectLike | undefined> {
+  const viewFiles = await findFiles(databaseRoot, (filePath) =>
+    filePath.replaceAll(path.sep, '/').includes('/Structure/Views/')
+    && filePath.endsWith('.yaml')
+    && !filePath.replaceAll(path.sep, '/').includes('/Changesets/')
+  );
+  for (const filePath of viewFiles) {
+    const content = await fs.readFile(filePath, 'utf8');
+    const viewName = matchScalar(content, /^\s*viewName:\s*(.+)$/m);
+    const schemaName = matchScalar(content, /^\s*schemaName:\s*(.+)$/m) ?? 'dbo';
+    if (!viewName || !same(viewName, name) || !same(schemaName, schema)) continue;
+    const selectQuery = parseSelectQuery(content);
+    if (!selectQuery) continue;
+    return {
+      schema: schemaName,
+      name: viewName,
+      type: 'view',
+      columns: inferViewColumns(selectQuery, tables)
+    };
+  }
+  return undefined;
+}
+
+function parseCreateTableYaml(content: string): SqlObjectLike | undefined {
+  const tableName = matchScalar(content, /^\s*tableName:\s*(.+)$/m);
+  const schemaName = matchScalar(content, /^\s*schemaName:\s*(.+)$/m) ?? 'dbo';
+  if (!tableName) return undefined;
+
+  const columns = [];
+  const columnPattern = /^\s*-\s*column:\s*\r?\n([\s\S]*?)(?=^\s*-\s*column:\s*$|^\s*schemaName:\s*|^\s*tableName:\s*|^- changeSet:|\z)/gm;
+  for (const match of content.matchAll(columnPattern)) {
+    const block = match[1];
+    const columnName = matchScalar(block, /^\s*name:\s*(.+)$/m);
+    const columnType = matchScalar(block, /^\s*type:\s*(.+)$/m);
+    if (!columnName || !columnType) continue;
+    columns.push({
+      name: columnName,
+      ...parseSqlType(columnType),
+      nullable: !/^\s*nullable:\s*false\s*$/m.test(block)
+    });
+  }
+
+  return { schema: schemaName, name: tableName, type: 'table', columns };
+}
+
+function parseSelectQuery(content: string): string | undefined {
+  const match = content.match(/^\s*selectQuery:\s*"([\s\S]*?)"\s*\r?\n\s*viewName:/m);
+  if (!match) return undefined;
+  return match[1]
+    .replace(/\\\r?\n\s*/g, '')
+    .replace(/\\\s+/g, ' ')
+    .replace(/\\n/g, '\n')
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, '\\');
+}
+
+function inferViewColumns(selectQuery: string, tables: SqlObjectLike[]): ColumnLike[] {
+  const aliasToTable = new Map<string, SqlObjectLike>();
+  const relationPattern = /\b(?:FROM|JOIN)\s+([A-Za-z0-9_.[\]]+)\s+([A-Za-z0-9_]+)/gi;
+  for (const match of selectQuery.matchAll(relationPattern)) {
+    const tableName = match[1].replace(/[\[\]]/g, '').split('.').pop() ?? match[1];
+    const alias = match[2];
+    const table = tables.find((candidate) => same(candidate.name, tableName));
+    if (table) aliasToTable.set(alias, table);
+  }
+
+  const selectList = selectQuery.match(/\bSELECT\b([\s\S]*?)\bFROM\b/i)?.[1] ?? '';
+  return splitSqlList(selectList).map((expression) => inferViewColumn(expression, aliasToTable));
+}
+
+function inferViewColumn(expression: string, aliasToTable: Map<string, SqlObjectLike>): ColumnLike {
+  const alias = expression.match(/\s+AS\s+([A-Za-z0-9_]+)\s*$/i)?.[1]
+    ?? expression.match(/\.([A-Za-z0-9_]+)\s*$/)?.[1]
+    ?? toPascalCase(expression);
+  const sourceRef = expression.match(/\b([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\b/);
+  if (sourceRef && !/\b(COUNT|SUM|AVG|MIN|MAX|ISNULL|COALESCE)\s*\(/i.test(expression)) {
+    const table = aliasToTable.get(sourceRef[1]);
+    const column = table?.columns.find((candidate) => same(candidate.name, sourceRef[2]));
+    if (column) return { ...column, name: alias };
+  }
+
+  if (/\bCOUNT\s*\(/i.test(expression)) return { name: alias, type: 'int' };
+  const sumRef = expression.match(/\bSUM\s*\(\s*([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\s*\)/i);
+  if (sumRef) {
+    const table = aliasToTable.get(sumRef[1]);
+    const column = table?.columns.find((candidate) => same(candidate.name, sumRef[2]));
+    if (column) return { ...column, name: alias };
+  }
+
+  return { name: alias, type: 'string' };
+}
+
+function parseSqlType(sqlType: string): Omit<ColumnLike, 'name'> {
+  const normalized = sqlType.trim();
+  const sized = normalized.match(/^([A-Za-z0-9_]+)\s*\((max|\d+)\)$/i);
+  if (sized) {
+    return {
+      type: sized[1],
+      maxLength: sized[2].toLowerCase() === 'max' ? 'max' : Number(sized[2])
+    };
+  }
+  const decimal = normalized.match(/^(decimal|numeric)\s*\((\d+)\s*,\s*(\d+)\)$/i);
+  if (decimal) {
+    return {
+      type: decimal[1],
+      precision: Number(decimal[2]),
+      scale: Number(decimal[3])
+    };
+  }
+  return { type: normalized };
+}
+
+function splitSqlList(value: string): string[] {
+  const parts = [];
+  let depth = 0;
+  let current = '';
+  for (const char of value) {
+    if (char === '(') depth += 1;
+    if (char === ')') depth = Math.max(0, depth - 1);
+    if (char === ',' && depth === 0) {
+      if (current.trim()) parts.push(current.trim());
+      current = '';
+    } else {
+      current += char;
+    }
+  }
+  if (current.trim()) parts.push(current.trim());
+  return parts;
+}
+
+async function findFiles(root: string, predicate: (filePath: string) => boolean): Promise<string[]> {
+  const files = [];
+  let entries;
+  try {
+    entries = await fs.readdir(root, { withFileTypes: true });
+  } catch (error) {
+    if ((error as { code?: string }).code === 'ENOENT') return [];
+    throw error;
+  }
+  for (const entry of entries) {
+    const fullPath = path.join(root, entry.name);
+    if (entry.isDirectory()) files.push(...await findFiles(fullPath, predicate));
+    else if (entry.isFile() && predicate(fullPath)) files.push(fullPath);
+  }
+  return files;
+}
+
+function matchScalar(content: string, pattern: RegExp): string | undefined {
+  return content.match(pattern)?.[1]?.trim().replace(/^["']|["']$/g, '');
 }
 
 function buildStoredProcedurePlan(procedure: any, workspace: WorkspaceSummary, input: PlanInput) {

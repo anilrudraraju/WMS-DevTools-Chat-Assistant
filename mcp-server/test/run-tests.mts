@@ -192,6 +192,41 @@ test('planApiFromSqlObject creates a read-only view API plan with type mappings'
   assert.match(result.plan.filesToCreate[0].preview, /maxLength: 100/);
 });
 
+test('planApiFromSqlObject falls back to Database YAML when live DB is unavailable', async () => {
+  const root = path.resolve(process.cwd(), '..');
+  const bridge = {
+    async waitUntilReady() { return true; },
+    async execute(command: string) {
+      if (command === 'mssql.getConnections') return [];
+      return [];
+    }
+  };
+
+  const result = await planApiFromSqlObject(root, bridge, {
+    sqlObjectType: 'view',
+    schema: 'dbo',
+    name: 'vw_ActiveUsersWithOrders'
+  }) as any;
+
+  assert.equal(result.plan.apiName, 'ActiveUsersWithOrders');
+  assert.equal(result.plan.method, 'GET');
+  assert.match(result.warnings.join('\n'), /inferred from SQL Service Designer changelog YAML files/);
+  assert.deepEqual(result.typeMapping.map((entry: any) => [entry.sqlField, entry.sqlType, entry.ssdType]), [
+    ['UserId', 'int', 'int'],
+    ['UserName', 'nvarchar(100)', 'string'],
+    ['Email', 'nvarchar(100)', 'string'],
+    ['Age', 'int', 'int'],
+    ['Salary', 'decimal(10,2)', 'decimal'],
+    ['DepartmentName', 'nvarchar(100)', 'string'],
+    ['TotalOrders', 'int', 'int'],
+    ['TotalOrderAmount', 'decimal(10,2)', 'decimal'],
+    ['HireDate', 'datetime', 'DateTime'],
+    ['CreatedDate', 'datetime', 'DateTime']
+  ]);
+  assert.match(result.plan.filesToCreate[0].preview, /userName:/);
+  assert.match(result.plan.filesToCreate[0].preview, /maxLength: 100/);
+});
+
 test('planApiFromSqlObject warns for mutating stored procedures', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wms-proc-plan-'));
   const bridge = fakeBridge({
