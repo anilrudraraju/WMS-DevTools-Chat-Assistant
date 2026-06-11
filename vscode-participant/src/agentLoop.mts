@@ -138,6 +138,7 @@ export async function runWmsAgentLoop(input: {
           'Use the tool results above to answer the user now.',
           'Do not call any more tools.',
           'Keep the response concise and practical.',
+          'For API plan results: show each file path as a heading and render its preview YAML in a fenced code block (```yaml ... ```). Show all files in the plan.',
           `User: ${input.prompt}`
         ].join('\n'))
       ], undefined, input.token);
