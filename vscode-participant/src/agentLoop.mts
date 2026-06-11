@@ -30,6 +30,10 @@ export async function runWmsAgentLoop(input: {
         '- When the user asks to plan or create an API for a specific named table, view, or stored procedure, call plan_api_from_sql_object DIRECTLY with the sqlObjectType and name. Do NOT call list_tables_and_views or list_stored_procedures first.',
         '- plan_api_from_sql_object reads checked-in workspace YAML definitions when the live database is unavailable, so it works even without a database connection.',
         '- When the user asks to actually create table or view API files, call create_api_from_sql_object after the plan is ready. Use the confirmationId returned by the tool for the write pass.',
+        '- After showing a successful API plan preview, always ask the user: "Would you like me to write these files to the workspace?" Do not write files until they confirm.',
+        '- When the user confirms they want the files written, call create_api_from_sql_object with the same sqlObjectType, schema, and name as the plan, plus confirmed: true. This will write all four files at once.',
+        '- write_yaml_file is for writing a single file only. Use create_api_from_sql_object for full API generation.',
+        '- Never call create_api_from_sql_object or write_yaml_file unless the user has explicitly said yes in this conversation turn.',
         '- Only use list_tables_and_views or list_stored_procedures for DISCOVERY when the user has not named a specific object (e.g. "what views exist?").',
         '- If a tool returns NO_CONNECTION or a bridge/connection error, do NOT give up. For planning a named object, call plan_api_from_sql_object, which falls back to the workspace YAML definition.',
         '- Use read_workspace_files to check existing YAML files before planning new API files.',
@@ -93,8 +97,12 @@ export async function runWmsAgentLoop(input: {
                 : toolCall.name === 'read_workspace_files'
                   ? "First, let me check what's already in your workspace."
                   : toolCall.name === 'write_workspace_files'
-                  ? "Now I'll write those files into your workspace."
-                    : `Let me call ${toolCall.name} to gather what I need.`;
+                    ? "Now I'll write those files into your workspace."
+                    : toolCall.name === 'create_api_from_sql_object'
+                      ? `Writing API files for ${objectName ?? 'that SQL object'} to the workspace...`
+                      : toolCall.name === 'write_yaml_file'
+                        ? `Writing ${(toolInput as any)?.path ?? 'file'} to the workspace...`
+                        : `Let me call ${toolCall.name} to gather what I need.`;
         let result: unknown;
         if (repeatedFailureResult) {
           result = repeatedFailureResult;
@@ -107,7 +115,7 @@ export async function runWmsAgentLoop(input: {
             failedToolSignatures.set(toolSignature, result);
             disabledToolNames.add(toolCall.name);
           }
-          emitActivity(input, buildToolStatusMessage(toolCall.name, objectName, result, isToolFailure(result)));
+          emitActivity(input, buildToolStatusMessage(toolCall.name, objectName, toolInput, result, isToolFailure(result)));
           const planSteps = (result as any)?.plan?.steps;
           if (Array.isArray(planSteps) && planSteps.length > 0) {
             input.stream.markdown(`\nHere\'s what I worked through:\n`);
@@ -308,6 +316,7 @@ function asRecord(value: object): Record<string, unknown> {
 function buildToolStatusMessage(
   toolName: string,
   objectName: unknown,
+  toolInput: Record<string, unknown>,
   result: unknown,
   failed: boolean
 ) {
@@ -322,12 +331,16 @@ function buildToolStatusMessage(
     : toolName === 'list_tables_and_views'
       ? `Got it - I found ${(record.tables as unknown[] | undefined)?.length ?? 0} table(s) and view(s).`
       : toolName === 'list_stored_procedures'
-        ? `Got it - I found ${(record.procedures as unknown[] | undefined)?.length ?? 0} stored procedure(s).`
-        : toolName === 'read_workspace_files'
-          ? `Okay, I’ve read ${(record.files as unknown[] | undefined)?.length ?? 0} existing file(s) in the workspace.`
-          : toolName === 'write_workspace_files'
-            ? 'Done - the files are written.'
-            : `Okay, ${toolName} came back with what I needed.`;
+                ? `Got it - I found ${(record.procedures as unknown[] | undefined)?.length ?? 0} stored procedure(s).`
+                : toolName === 'read_workspace_files'
+                  ? `Okay, I’ve read ${(record.files as unknown[] | undefined)?.length ?? 0} existing file(s) in the workspace.`
+                  : toolName === 'write_workspace_files'
+                    ? 'Done - the files are written.'
+                    : toolName === 'create_api_from_sql_object'
+                      ? `Done — API files written for ${objectName ?? 'that SQL object'}.`
+                      : toolName === 'write_yaml_file'
+                        ? `Done — ${(toolInput as any)?.path ?? 'file'} written.`
+                        : `Okay, ${toolName} came back with what I needed.`;
 }
 
 function isToolFailure(result: unknown) {
