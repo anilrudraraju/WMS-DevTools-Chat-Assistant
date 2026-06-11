@@ -300,6 +300,29 @@ test('planApiFromSqlObject prefers workspace YAML for exact view mapping', async
   ]);
 });
 
+test('planApiFromSqlObject maps aggregate salary columns as decimal', async () => {
+  const root = path.resolve(process.cwd(), '..');
+  const bridge = {
+    async waitUntilReady() { return true; },
+    async execute(command: string) {
+      if (command === 'mssql.getConnections') return [];
+      return [];
+    }
+  };
+
+  const result = await planApiFromSqlObject(root, bridge, {
+    sqlObjectType: 'view',
+    schema: 'dbo',
+    name: 'vw_UserDepartmentSummary'
+  }) as any;
+
+  assert.deepEqual(result.typeMapping.filter((entry: any) => ['AverageSalary', 'MaxSalary', 'MinSalary'].includes(entry.sqlField)).map((entry: any) => [entry.sqlField, entry.sqlType, entry.ssdType]), [
+    ['AverageSalary', 'decimal(10,2)', 'decimal'],
+    ['MaxSalary', 'decimal(10,2)', 'decimal'],
+    ['MinSalary', 'decimal(10,2)', 'decimal']
+  ]);
+});
+
 test('planApiFromSqlObject warns for mutating stored procedures', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wms-proc-plan-'));
   const bridge = fakeBridge({

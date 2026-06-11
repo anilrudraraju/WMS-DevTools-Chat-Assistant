@@ -325,19 +325,13 @@ function inferViewColumn(expression: string, aliasToTable: Map<string, SqlObject
   const alias = expression.match(/\s+AS\s+([A-Za-z0-9_]+)\s*$/i)?.[1]
     ?? expression.match(/\.([A-Za-z0-9_]+)\s*$/)?.[1]
     ?? toPascalCase(expression);
+  const aggregate = inferAggregateColumn(normalized, alias, aliasToTable);
+  if (aggregate) return aggregate;
   const sourceRef = normalized.match(/\b([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\b/);
-  if (sourceRef && !/\b(COUNT|SUM|AVG|MIN|MAX|ISNULL|COALESCE)\s*\(/i.test(expression)) {
+  if (sourceRef) {
     const table = aliasToTable.get(sourceRef[1]);
     const column = table?.columns.find((candidate) => same(candidate.name, sourceRef[2]));
     if (column) return { ...column, name: alias, nullable: column.nullable };
-  }
-
-  if (/\bCOUNT\s*\(/i.test(expression)) return { name: alias, type: 'int', nullable: false };
-  const sumRef = normalized.match(/\bSUM\s*\(\s*([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\s*\)/i);
-  if (sumRef) {
-    const table = aliasToTable.get(sumRef[1]);
-    const column = table?.columns.find((candidate) => same(candidate.name, sumRef[2]));
-    if (column) return { ...column, name: alias, nullable: false };
   }
 
   if (/\b(ISNULL|COALESCE)\s*\(/i.test(expression)) {
@@ -345,6 +339,30 @@ function inferViewColumn(expression: string, aliasToTable: Map<string, SqlObject
   }
 
   return { name: alias, type: 'string', nullable: true };
+}
+
+function inferAggregateColumn(expression: string, alias: string, aliasToTable: Map<string, SqlObjectLike>): ColumnLike | undefined {
+  if (/\bCOUNT\s*\(/i.test(expression)) return { name: alias, type: 'int', nullable: false };
+
+  const aggregateMatch = expression.match(/\b(AVG|SUM|MAX|MIN)\s*\(\s*([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\s*\)/i);
+  if (!aggregateMatch) return undefined;
+
+  const aggregate = aggregateMatch[1].toUpperCase();
+  const table = aliasToTable.get(aggregateMatch[2]);
+  const column = table?.columns.find((candidate) => same(candidate.name, aggregateMatch[3]));
+  if (!column) return undefined;
+
+  if (aggregate === 'AVG') {
+    if (['decimal', 'numeric', 'money', 'smallmoney'].includes(column.type.toLowerCase())) {
+      return { ...column, name: alias, type: 'decimal', nullable: true };
+    }
+    if (['float', 'real'].includes(column.type.toLowerCase())) {
+      return { ...column, name: alias, type: 'double', nullable: true };
+    }
+    return { ...column, name: alias, type: 'decimal', nullable: true };
+  }
+
+  return { ...column, name: alias, nullable: column.nullable };
 }
 
 function parseSqlType(sqlType: string): Omit<ColumnLike, 'name'> {
