@@ -29,6 +29,7 @@ export function createWmsParticipantHandler(context: vscode.ExtensionContext): v
     logStep(startedAt, `loaded session history: ${history.length} messages`);
     let assistantContext: { skill: string; systemPrompt: string };
     try {
+      stream.progress('Loading SQL Service Designer context...');
       logStep(startedAt, 'building MCP assistant context');
       assistantContext = await buildAssistantContext({
         prompt,
@@ -42,6 +43,7 @@ export function createWmsParticipantHandler(context: vscode.ExtensionContext): v
     }
 
     logStep(startedAt, 'starting Copilot MCP tool loop');
+    stream.progress('Starting Copilot tool loop...');
     const assistantText = await runWmsAgentLoop({
       model,
       prompt,

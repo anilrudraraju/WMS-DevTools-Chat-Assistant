@@ -13,7 +13,9 @@ export async function runWmsAgentLoop(input: {
 }): Promise<string> {
   const session = startMcpSession();
   try {
+    input.stream.progress('Connecting to MCP server...');
     await session.initialize();
+    input.stream.progress('Loading available MCP tools...');
     const mcpTools = await session.listTools();
     const lmTools = toLanguageModelTools(mcpTools);
 
@@ -40,6 +42,7 @@ export async function runWmsAgentLoop(input: {
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
       input.log(`agent loop round ${round + 1}: sending request with ${lmTools.length} tools`);
+      input.stream.progress(`Thinking with Copilot, round ${round + 1}...`);
       const response = await input.model.sendRequest(messages, {
         tools: lmTools,
         toolMode: vscode.LanguageModelChatToolMode.Auto
@@ -69,13 +72,16 @@ export async function runWmsAgentLoop(input: {
 
       const toolResultParts: vscode.LanguageModelToolResultPart[] = [];
       for (const toolCall of toolCalls) {
+        input.stream.progress(`Calling MCP tool: ${toolCall.name}`);
         input.log(`calling MCP tool: ${toolCall.name}`);
         const result = await safeCallTool(async () => session.callTool(toolCall.name, asRecord(toolCall.input)));
+        input.stream.progress(`MCP tool returned: ${toolCall.name}`);
         toolResultParts.push(new vscode.LanguageModelToolResultPart(toolCall.callId, [
           new vscode.LanguageModelTextPart(JSON.stringify(result, null, 2))
         ]));
       }
 
+      input.stream.progress('Handing tool results back to Copilot...');
       messages.push(vscode.LanguageModelChatMessage.User(toolResultParts));
     }
 
