@@ -13,9 +13,9 @@ export async function runWmsAgentLoop(input: {
 }): Promise<string> {
   const session = startMcpSession();
   try {
-    emitActivity(input, 'Connecting to MCP server...');
+    emitActivity(input, 'I’m connecting to the MCP server.');
     await session.initialize();
-    emitActivity(input, 'Loading available MCP tools...');
+    emitActivity(input, 'I’ve got the server, and I’m loading the available tools.');
     const mcpTools = await session.listTools();
     const lmTools = toLanguageModelTools(mcpTools);
 
@@ -42,7 +42,7 @@ export async function runWmsAgentLoop(input: {
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
       input.log(`agent loop round ${round + 1}: sending request with ${lmTools.length} tools`);
-      emitActivity(input, `Asking Copilot to inspect the request, round ${round + 1}...`);
+      emitActivity(input, `I’m checking the request with Copilot, round ${round + 1}.`);
       const response = await input.model.sendRequest(messages, {
         tools: lmTools,
         toolMode: vscode.LanguageModelChatToolMode.Auto
@@ -73,11 +73,11 @@ export async function runWmsAgentLoop(input: {
       const toolResults: Array<{ name: string; input: Record<string, unknown>; result: unknown }> = [];
       const toolResultParts: vscode.LanguageModelToolResultPart[] = [];
       for (const toolCall of toolCalls) {
-        emitActivity(input, `Calling MCP tool: ${toolCall.name}`);
+        emitActivity(input, `I’m calling ${toolCall.name} to gather the next bit of information.`);
         input.log(`calling MCP tool: ${toolCall.name}`);
         const result = await safeCallTool(async () => session.callTool(toolCall.name, asRecord(toolCall.input)));
         toolResults.push({ name: toolCall.name, input: asRecord(toolCall.input), result });
-        emitActivity(input, `MCP tool returned: ${toolCall.name}`);
+        emitActivity(input, `That result is back from ${toolCall.name}.`);
         emitToolResultPreview(input, toolCall.name, result);
         toolResultParts.push(new vscode.LanguageModelToolResultPart(toolCall.callId, [
           new vscode.LanguageModelTextPart(JSON.stringify(result, null, 2))
@@ -88,11 +88,11 @@ export async function runWmsAgentLoop(input: {
       const needsMoreTools = toolResults.some((entry) => isLikelyIncompleteToolResult(entry.result));
 
       if (needsMoreTools) {
-        emitActivity(input, 'Tool results still look incomplete; asking Copilot to continue...');
+        emitActivity(input, 'I still need a little more context, so I’m taking another pass.');
         continue;
       }
 
-      emitActivity(input, 'Finalizing answer from tool results...');
+      emitActivity(input, 'I have enough to put together the result now.');
       const finalResponse = await input.model.sendRequest([
         ...messages,
         vscode.LanguageModelChatMessage.User([
@@ -126,6 +126,7 @@ function emitActivity(input: {
   log: (message: string) => void;
 }, message: string) {
   input.stream.progress(message);
+  input.stream.markdown(`\n${message}`);
   input.log(`activity: ${message}`);
 }
 
@@ -135,7 +136,7 @@ function emitToolResultPreview(input: {
 }, toolName: string, result: unknown) {
   const preview = formatToolResultPreview(toolName, result);
   if (!preview) return;
-  input.stream.progress(`${toolName}: ${preview.replace(/\s+/g, ' ').slice(0, 180)}`);
+  input.stream.markdown(`\n${preview}`);
   input.log(`tool preview emitted for ${toolName}`);
 }
 
