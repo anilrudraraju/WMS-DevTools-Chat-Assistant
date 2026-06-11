@@ -29,6 +29,7 @@ export async function runWmsAgentLoop(input: {
         '- You have access to MCP tools. Use them when current database or workspace facts are needed.',
         '- When the user asks to plan or create an API for a specific named table, view, or stored procedure, call plan_api_from_sql_object DIRECTLY with the sqlObjectType and name. Do NOT call list_tables_and_views or list_stored_procedures first.',
         '- plan_api_from_sql_object reads checked-in workspace YAML definitions when the live database is unavailable, so it works even without a database connection.',
+        '- When the user asks to actually create table or view API files, call create_api_from_sql_object after the plan is ready. Use the confirmationId returned by the tool for the write pass.',
         '- Only use list_tables_and_views or list_stored_procedures for DISCOVERY when the user has not named a specific object (e.g. "what views exist?").',
         '- If a tool returns NO_CONNECTION or a bridge/connection error, do NOT give up. For planning a named object, call plan_api_from_sql_object, which falls back to the workspace YAML definition.',
         '- Use read_workspace_files to check existing YAML files before planning new API files.',

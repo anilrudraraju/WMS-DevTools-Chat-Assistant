@@ -24,6 +24,7 @@ export async function buildSystemPrompt(input: {
     '[OPERATING RULES]',
     '- Current enabled tools are read-only unless a tool explicitly says confirmation is required. Do not write files, execute SSD commands, or commit to Git unless a confirmed write/command/Git tool exists and is called.',
     '- API generation planning is allowed when using plan_api_from_sql_object because it only returns a preview plan and does not modify files.',
+    '- create_api_from_sql_object is the write-capable path for table and view APIs. It requires confirmation before file writes.',
     '- Use the four-file dependency order: model -> command/query -> controller.',
     '- Surface NO_CONNECTION and BRIDGE_NOT_READY in plain English.',
     '',

@@ -4,6 +4,7 @@ import { readWorkspaceFiles } from './fileSystem.mts';
 import { readDatabaseFolder } from './changelog.mts';
 import { buildAssistantContext } from './context.mts';
 import { planApiFromSqlObject } from './apiPlanner.mts';
+import { createApiFromSqlObject, writeYamlFile } from './apiGenerator.mts';
 
 interface RegistryOptions {
   workspaceRoot: string;
@@ -93,6 +94,45 @@ export function createToolRegistry(options: RegistryOptions) {
     },
     confirmationRequired: false,
     handler: async (input) => planApiFromSqlObject(options.workspaceRoot, options.bridge, input)
+  });
+
+  register({
+    name: 'create_api_from_sql_object',
+    description: 'Generate SSD API YAML files for a table or view after confirmation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sqlObjectType: { type: 'string' },
+        schema: { type: 'string' },
+        name: { type: 'string' },
+        apiName: { type: 'string' },
+        route: { type: 'string' },
+        method: { type: 'string' },
+        confirmationId: { type: 'string' },
+        confirmed: { type: 'boolean' }
+      },
+      additionalProperties: false
+    },
+    confirmationRequired: true,
+    handler: async (input) => createApiFromSqlObject(options.workspaceRoot, options.bridge, input)
+  });
+
+  register({
+    name: 'write_yaml_file',
+    description: 'Write a single SSD YAML or test file after confirmation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string' },
+        content: { type: 'string' },
+        kind: { type: 'string' },
+        confirmationId: { type: 'string' },
+        confirmed: { type: 'boolean' }
+      },
+      additionalProperties: false
+    },
+    confirmationRequired: true,
+    handler: async (input) => writeYamlFile(options.workspaceRoot, input)
   });
 
   return {

@@ -117,7 +117,7 @@ test('summarizeDatabaseFolder lists stored procedures from changelog paths', asy
   assert.equal(result.changelogCount, 1);
 });
 
-test('registry exposes read-only tools plus Phase 2A planner, but no write tools', () => {
+test('registry exposes Phase 2B generator tools and keeps SSD command/Git tools out', () => {
   const bridge = {
     async waitUntilReady() { return true; },
     async execute() { return []; }
@@ -127,13 +127,14 @@ test('registry exposes read-only tools plus Phase 2A planner, but no write tools
 
   assert.deepEqual(names, [
     'build_assistant_context',
+    'create_api_from_sql_object',
     'list_stored_procedures',
     'list_tables_and_views',
     'plan_api_from_sql_object',
     'read_database_folder',
-    'read_workspace_files'
+    'read_workspace_files',
+    'write_yaml_file'
   ]);
-  assert.equal(registry.getTool('write_yaml_file'), undefined);
   assert.equal(registry.getTool('run_ssd_command'), undefined);
   assert.equal(registry.getTool('git_stage_and_commit'), undefined);
 });
@@ -373,6 +374,57 @@ test('planApiFromSqlObject falls back to workspace stored procedure SQL when the
   assert.match(result.plan.steps[0], /workspace/i);
   assert.ok(result.typeMapping.some((entry: any) => entry.direction === 'output'));
   assert.match(result.warnings.join(' '), /workspace SQL definition/i);
+});
+
+test('createApiFromSqlObject stages and writes table API files with confirmation', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wms-api-write-'));
+  const bridge = fakeBridge({
+    tableRows: [
+      {
+        schema_name: 'dbo',
+        table_name: 'vw_ActiveUsers',
+        type_desc: 'VIEW',
+        column_name: 'userId',
+        column_type: 'int',
+        max_length: 4,
+        precision: 10,
+        scale: 0,
+        is_nullable: false
+      }
+    ]
+  });
+  const registry = createToolRegistry({ workspaceRoot: root, bridge });
+
+  const preview = await registry.callTool('create_api_from_sql_object', {
+    sqlObjectType: 'view',
+    schema: 'dbo',
+    name: 'vw_ActiveUsers'
+  }) as any;
+
+  assert.equal(preview.confirmationRequired, true);
+  assert.ok(typeof preview.confirmationId === 'string');
+  assert.match(preview.message, /Preview ready/i);
+  assert.equal(preview.files.length, 4);
+
+  const written = await registry.callTool('create_api_from_sql_object', {
+    sqlObjectType: 'view',
+    schema: 'dbo',
+    name: 'vw_ActiveUsers',
+    confirmed: true,
+    confirmationId: preview.confirmationId
+  }) as any;
+
+  assert.equal(written.ok, true);
+  assert.deepEqual(written.writtenFiles.sort(), [
+    path.join('MixedVerbsCRUD', 'controller', 'ActiveUsersController.ctl.yaml').replaceAll(path.sep, '/'),
+    path.join('MixedVerbsCRUD', 'models', 'ActiveUsers.mdl.yaml').replaceAll(path.sep, '/'),
+    path.join('MixedVerbsCRUD', 'query', 'GetActiveUsers.qry.yaml').replaceAll(path.sep, '/'),
+    path.join('MixedVerbsCRUD', 'tests', 'GetActiveUsers.http').replaceAll(path.sep, '/')
+  ].sort());
+  assert.ok(await fs.stat(path.join(root, 'MixedVerbsCRUD', 'models', 'ActiveUsers.mdl.yaml')));
+  assert.ok(await fs.stat(path.join(root, 'MixedVerbsCRUD', 'query', 'GetActiveUsers.qry.yaml')));
+  assert.ok(await fs.stat(path.join(root, 'MixedVerbsCRUD', 'controller', 'ActiveUsersController.ctl.yaml')));
+  assert.ok(await fs.stat(path.join(root, 'MixedVerbsCRUD', 'tests', 'GetActiveUsers.http')));
 });
 
 test('build_assistant_context grounds answers in SSD docs', async () => {
