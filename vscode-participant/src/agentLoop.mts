@@ -78,6 +78,7 @@ export async function runWmsAgentLoop(input: {
         const result = await safeCallTool(async () => session.callTool(toolCall.name, asRecord(toolCall.input)));
         toolResults.push({ name: toolCall.name, input: asRecord(toolCall.input), result });
         emitActivity(input, `MCP tool returned: ${toolCall.name}`);
+        emitToolResultPreview(input, toolCall.name, result);
         toolResultParts.push(new vscode.LanguageModelToolResultPart(toolCall.callId, [
           new vscode.LanguageModelTextPart(JSON.stringify(result, null, 2))
         ]));
@@ -127,6 +128,46 @@ function emitActivity(input: {
   input.stream.progress(message);
   input.stream.markdown(`\n> ${message}`);
   input.log(`activity: ${message}`);
+}
+
+function emitToolResultPreview(input: {
+  stream: vscode.ChatResponseStream;
+  log: (message: string) => void;
+}, toolName: string, result: unknown) {
+  const preview = formatToolResultPreview(toolName, result);
+  if (!preview) return;
+  input.stream.markdown(`\n${preview}`);
+  input.log(`tool preview emitted for ${toolName}`);
+}
+
+function formatToolResultPreview(toolName: string, result: unknown) {
+  const record = result && typeof result === 'object' ? result as Record<string, unknown> : undefined;
+  const plan = record && typeof record.plan === 'object' ? record.plan as Record<string, unknown> : undefined;
+  const steps = Array.isArray(plan?.steps) ? plan?.steps as unknown[] : [];
+  const warnings = Array.isArray(record?.warnings) ? record?.warnings as unknown[] : [];
+  const questions = Array.isArray(record?.questions) ? record?.questions as unknown[] : [];
+  const parts: string[] = [];
+
+  if (steps.length > 0) {
+    parts.push(`**${escapeMarkdown(toolName)} progress**`);
+    parts.push(...steps.map((step, index) => `${index + 1}. ${String(step)}`));
+  }
+
+  if (warnings.length > 0) {
+    parts.push('**Warnings**');
+    parts.push(...warnings.map((warning) => `- ${String(warning)}`));
+  }
+
+  if (questions.length > 0) {
+    parts.push('**Questions**');
+    parts.push(...questions.map((question) => `- ${String(question)}`));
+  }
+
+  return parts.join('\n');
+}
+
+function escapeMarkdown(value: string) {
+  return value.replace(/[*_`]/g, '\\$&');
 }
 
 function toLanguageModelTools(tools: McpToolDefinition[]): vscode.LanguageModelChatTool[] {
