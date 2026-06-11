@@ -73,11 +73,19 @@ export async function runWmsAgentLoop(input: {
       const toolResults: Array<{ name: string; input: Record<string, unknown>; result: unknown }> = [];
       const toolResultParts: vscode.LanguageModelToolResultPart[] = [];
       for (const toolCall of toolCalls) {
-        emitActivity(input, `I’m calling ${toolCall.name} to gather the next bit of information.`);
+        const activityMessage = toolCall.name === 'plan_api_from_sql_object'
+          ? `Planning API for ${(toolCall.input as any)?.name ?? 'SQL object'}...`
+          : toolCall.name === 'list_tables_and_views'
+            ? 'Fetching live schema from bridge...'
+            : toolCall.name === 'list_stored_procedures'
+              ? 'Fetching stored procedures from bridge...'
+              : `Calling ${toolCall.name}...`;
+        emitActivity(input, activityMessage);
         input.log(`calling MCP tool: ${toolCall.name}`);
         const result = await safeCallTool(async () => session.callTool(toolCall.name, asRecord(toolCall.input)));
         toolResults.push({ name: toolCall.name, input: asRecord(toolCall.input), result });
         emitActivity(input, `That result is back from ${toolCall.name}.`);
+        emitPlanSteps(input, result);
         emitToolResultPreview(input, toolCall.name, result);
         toolResultParts.push(new vscode.LanguageModelToolResultPart(toolCall.callId, [
           new vscode.LanguageModelTextPart(JSON.stringify(result, null, 2))
@@ -126,8 +134,20 @@ function emitActivity(input: {
   log: (message: string) => void;
 }, message: string) {
   input.stream.progress(message);
-  input.stream.markdown(`\n${message}`);
+  input.stream.markdown(`\n> 🔄 ${message}\n`);
   input.log(`activity: ${message}`);
+}
+
+function emitPlanSteps(input: {
+  stream: vscode.ChatResponseStream;
+  log: (message: string) => void;
+}, result: unknown) {
+  const plan = result && typeof result === 'object' ? (result as Record<string, unknown>).plan : undefined;
+  const steps = plan && typeof plan === 'object' ? (plan as Record<string, unknown>).steps : undefined;
+  if (!Array.isArray(steps) || steps.length === 0) return;
+  for (const step of steps) {
+    input.stream.markdown(`\n> ✅ ${String(step)}\n`);
+  }
 }
 
 function emitToolResultPreview(input: {
