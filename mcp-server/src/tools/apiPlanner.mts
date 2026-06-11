@@ -45,6 +45,14 @@ interface SqlObjectLike {
   fallbackWarnings?: string[];
 }
 
+interface StoredProcedureLike {
+  schema: string;
+  name: string;
+  parameters: ColumnLike[];
+  source?: 'database' | 'workspace';
+  fallbackWarnings?: string[];
+}
+
 interface WorkspaceSummary {
   files?: Array<{
     path: string;
@@ -80,8 +88,23 @@ export async function planApiFromSqlObject(
   const workspace = await readWorkspaceFiles(workspaceRoot) as WorkspaceSummary;
 
   if (sqlObjectType === 'storedProcedure') {
+    const workspaceProcedure = await readStoredProcedureFromWorkspace(workspaceRoot, schema, name);
+    if (workspaceProcedure) {
+      return buildStoredProcedurePlan(workspaceProcedure, workspace, input);
+    }
+
     const procedures = await listStoredProcedures(bridge);
-    if (isToolError(procedures)) return procedures;
+    if (isToolError(procedures)) {
+      return {
+        plan: null,
+        typeMapping: [],
+        questions: [],
+        warnings: [
+          procedures.message,
+          `No matching stored procedure SQL file was found in the workspace Database folder for ${schema}.${name}.`
+        ]
+      };
+    }
     const procedure = findProcedure(procedures, schema, name);
     if (!procedure) {
       return {
@@ -453,7 +476,97 @@ function buildTableOrViewSteps(
   ];
 }
 
-function buildStoredProcedurePlan(procedure: any, workspace: WorkspaceSummary, input: PlanInput) {
+async function readStoredProcedureFromWorkspace(
+  workspaceRoot: string,
+  schema: string,
+  name: string
+): Promise<StoredProcedureLike | undefined> {
+  const databaseRoot = path.join(workspaceRoot, 'Database');
+  const procedureFiles = await findFiles(databaseRoot, (filePath) =>
+    filePath.replaceAll(path.sep, '/').includes('/Structure/Programmability/Stored Procedures/')
+    && filePath.endsWith('.sql')
+    && !filePath.replaceAll(path.sep, '/').includes('/Changesets/')
+  );
+
+  for (const filePath of procedureFiles) {
+    const content = await fs.readFile(filePath, 'utf8');
+    const procedure = parseStoredProcedureSql(content);
+    if (!procedure || !same(procedure.schema, schema) || !same(procedure.name, name)) continue;
+    return {
+      ...procedure,
+      source: 'workspace',
+      fallbackWarnings: [
+        'Live DB introspection was skipped because a matching workspace SQL definition was found.',
+        'This plan is inferred from the checked-in stored procedure SQL file and should match the workspace definition.'
+      ]
+    };
+  }
+
+  return undefined;
+}
+
+function parseStoredProcedureSql(content: string): StoredProcedureLike | undefined {
+  const definitionMatch = content.match(/CREATE\s+OR\s+ALTER\s+PROCEDURE\s+([A-Za-z0-9_.\[\]]+)\s*([\s\S]*?)\bAS\b/i);
+  if (!definitionMatch) return undefined;
+
+  const rawName = definitionMatch[1].replace(/[\[\]]/g, '');
+  const parts = rawName.split('.');
+  const name = parts.pop() ?? rawName;
+  const schema = parts.pop() ?? 'dbo';
+  const signature = definitionMatch[2];
+  const parameters: ColumnLike[] = [];
+
+  for (const rawLine of signature.split(/\r?\n/)) {
+    const line = rawLine.replace(/--.*$/, '').trim().replace(/,$/, '').trim();
+    if (!line.startsWith('@')) continue;
+
+    const parameterMatch = line.match(/^(@[A-Za-z0-9_]+)\s+(.+?)(?:\s+(OUTPUT|OUT))?$/i);
+    if (!parameterMatch) continue;
+
+    const declaration = parameterMatch[2].replace(/\s*=\s*[^,]+$/i, '').trim();
+    const parsedType = parseSqlType(declaration);
+    parameters.push({
+      name: parameterMatch[1],
+      type: parsedType.type,
+      maxLength: parsedType.maxLength,
+      precision: parsedType.precision,
+      scale: parsedType.scale,
+      direction: parameterMatch[3] ? 'output' : 'input'
+    });
+  }
+
+  return {
+    schema,
+    name,
+    parameters
+  };
+}
+
+function buildStoredProcedureSteps(
+  procedure: StoredProcedureLike,
+  modelExists: boolean,
+  controller: { path: string; name?: string } | undefined,
+  method: string,
+  route: string
+) {
+  const inputCount = procedure.parameters.filter((parameter) => (parameter.direction ?? 'input') !== 'output').length;
+  const outputCount = procedure.parameters.length - inputCount;
+  return [
+    `Matched ${procedure.source ?? 'database'} definition for ${procedure.schema}.${procedure.name}.`,
+    outputCount > 0
+      ? `Mapped ${inputCount} input parameter(s) and ${outputCount} output parameter(s) from the SQL procedure signature.`
+      : `Mapped ${inputCount} input parameter(s) from the SQL procedure signature.`,
+    modelExists
+      ? 'Reused the existing model file in the workspace.'
+      : 'Prepared a new model file preview.',
+    controller
+      ? `Will update the existing controller at ${controller.path}.`
+      : 'Prepared a new controller file preview.',
+    `Prepared a ${method} endpoint at /api/${route}.`
+  ];
+}
+
+function buildStoredProcedurePlan(procedure: StoredProcedureLike, workspace: WorkspaceSummary, input: PlanInput) {
   const apiName = toPascalCase(input.apiName || stripKnownPrefix(procedure.name));
   const modelName = inferModelName(apiName);
   const commandName = apiName;
@@ -518,12 +631,17 @@ function buildStoredProcedurePlan(procedure: any, workspace: WorkspaceSummary, i
       route: `/api/${route}`,
       method,
       sqlObject: `${procedure.schema ?? 'dbo'}.${procedure.name}`,
+      source: procedure.source ?? 'database',
+      steps: buildStoredProcedureSteps(procedure, modelExists, controller, method, route),
       filesToCreate,
       filesToUpdate
     },
     typeMapping,
     questions: input.route ? [] : [`I suggested /api/${route}. Confirm this route before file generation.`],
-    warnings
+    warnings: [
+      ...(procedure.fallbackWarnings ?? []),
+      ...warnings
+    ]
   };
 }
 

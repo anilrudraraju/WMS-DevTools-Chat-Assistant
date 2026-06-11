@@ -18,6 +18,8 @@ export async function runWmsAgentLoop(input: {
     emitActivity(input, 'I’ve got the server, and I’m loading the available tools.');
     const mcpTools = await session.listTools();
     const lmTools = toLanguageModelTools(mcpTools);
+    const failedToolSignatures = new Map<string, unknown>();
+    const disabledToolNames = new Set<string>();
 
     const messages: vscode.LanguageModelChatMessage[] = [
       vscode.LanguageModelChatMessage.User([
@@ -43,10 +45,11 @@ export async function runWmsAgentLoop(input: {
     ];
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
-      input.log(`agent loop round ${round + 1}: sending request with ${lmTools.length} tools`);
+      const activeTools = lmTools.filter((tool) => !disabledToolNames.has(tool.name));
+      input.log(`agent loop round ${round + 1}: sending request with ${activeTools.length} tools`);
       emitActivity(input, `I am checking the request with Copilot, round ${round + 1}.`);
       const response = await input.model.sendRequest(messages, {
-        tools: lmTools,
+        tools: activeTools,
         toolMode: vscode.LanguageModelChatToolMode.Auto
       }, input.token);
 
@@ -75,7 +78,10 @@ export async function runWmsAgentLoop(input: {
       const toolResults: Array<{ name: string; input: Record<string, unknown>; result: unknown }> = [];
       const toolResultParts: vscode.LanguageModelToolResultPart[] = [];
       for (const toolCall of toolCalls) {
-        const objectName = (toolCall.input as any)?.name;
+        const toolInput = asRecord(toolCall.input);
+        const toolSignature = `${toolCall.name}:${stableStringify(toolInput)}`;
+        const objectName = toolInput.name;
+        const repeatedFailureResult = failedToolSignatures.get(toolSignature);
         const preMessage =
           toolCall.name === 'plan_api_from_sql_object'
             ? `Let me put together an API plan for ${objectName ?? 'that SQL object'}.`
@@ -86,37 +92,35 @@ export async function runWmsAgentLoop(input: {
                 : toolCall.name === 'read_workspace_files'
                   ? "First, let me check what's already in your workspace."
                   : toolCall.name === 'write_workspace_files'
-                    ? "Now I'll write those files into your workspace."
+                  ? "Now I'll write those files into your workspace."
                     : `Let me call ${toolCall.name} to gather what I need.`;
-        emitActivity(input, preMessage);
-        input.log(`calling MCP tool: ${toolCall.name}`);
-        const result = await safeCallTool(async () => session.callTool(toolCall.name, asRecord(toolCall.input)));
-        toolResults.push({ name: toolCall.name, input: asRecord(toolCall.input), result });
-        const postMessage =
-          toolCall.name === 'plan_api_from_sql_object'
-            ? `Good - I've got a plan ready for ${objectName ?? 'that SQL object'}.`
-            : toolCall.name === 'list_tables_and_views'
-              ? `Got it - I found ${(result as any)?.tables?.length ?? 0} table(s) and view(s).`
-              : toolCall.name === 'list_stored_procedures'
-                ? `Got it - I found ${(result as any)?.procedures?.length ?? 0} stored procedure(s).`
-                : toolCall.name === 'read_workspace_files'
-                  ? `Okay, I've read ${(result as any)?.files?.length ?? 0} existing file(s) in the workspace.`
-                  : toolCall.name === 'write_workspace_files'
-                    ? 'Done - the files are written.'
-                    : `Okay, ${toolCall.name} came back with what I needed.`;
-        emitActivity(input, postMessage);
-        const planSteps = (result as any)?.plan?.steps;
-        if (Array.isArray(planSteps) && planSteps.length > 0) {
-          input.stream.markdown(`\nHere\'s what I worked through:\n`);
-          for (const step of planSteps) {
-            input.stream.markdown(`\n- ${step}`);
+        let result: unknown;
+        if (repeatedFailureResult) {
+          result = repeatedFailureResult;
+          emitActivity(input, `I already tried ${toolCall.name} with the same input, so I’m not repeating that failure.`);
+        } else {
+          emitActivity(input, preMessage);
+          input.log(`calling MCP tool: ${toolCall.name}`);
+          result = await safeCallTool(async () => session.callTool(toolCall.name, toolInput));
+          if (isToolFailure(result)) {
+            failedToolSignatures.set(toolSignature, result);
+            disabledToolNames.add(toolCall.name);
           }
-          input.stream.markdown(`\n`);
+          emitActivity(input, buildToolStatusMessage(toolCall.name, objectName, result, isToolFailure(result)));
+          const planSteps = (result as any)?.plan?.steps;
+          if (Array.isArray(planSteps) && planSteps.length > 0) {
+            input.stream.markdown(`\nHere\'s what I worked through:\n`);
+            for (const step of planSteps) {
+              input.stream.markdown(`\n- ${step}`);
+            }
+            input.stream.markdown(`\n`);
+          }
+          emitToolResultPreview(input, toolCall.name, result);
         }
-        emitToolResultPreview(input, toolCall.name, result);
         toolResultParts.push(new vscode.LanguageModelToolResultPart(toolCall.callId, [
           new vscode.LanguageModelTextPart(JSON.stringify(result, null, 2))
         ]));
+        toolResults.push({ name: toolCall.name, input: toolInput, result });
       }
 
       messages.push(vscode.LanguageModelChatMessage.User(toolResultParts));
@@ -297,6 +301,46 @@ function toLanguageModelTools(tools: McpToolDefinition[]): vscode.LanguageModelC
 function asRecord(value: object): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   return value as Record<string, unknown>;
+}
+
+function buildToolStatusMessage(
+  toolName: string,
+  objectName: unknown,
+  result: unknown,
+  failed: boolean
+) {
+  const record = result && typeof result === 'object' ? result as Record<string, unknown> : {};
+  if (failed) {
+    const detail = typeof record.message === 'string' ? ` ${record.message}` : '';
+    return `That call didn’t complete.${detail ? detail : ' I’ll keep going with the context I have.'}`;
+  }
+
+  return toolName === 'plan_api_from_sql_object'
+    ? `Good - I’ve got a plan ready for ${objectName ?? 'that SQL object'}.`
+    : toolName === 'list_tables_and_views'
+      ? `Got it - I found ${(record.tables as unknown[] | undefined)?.length ?? 0} table(s) and view(s).`
+      : toolName === 'list_stored_procedures'
+        ? `Got it - I found ${(record.procedures as unknown[] | undefined)?.length ?? 0} stored procedure(s).`
+        : toolName === 'read_workspace_files'
+          ? `Okay, I’ve read ${(record.files as unknown[] | undefined)?.length ?? 0} existing file(s) in the workspace.`
+          : toolName === 'write_workspace_files'
+            ? 'Done - the files are written.'
+            : `Okay, ${toolName} came back with what I needed.`;
+}
+
+function isToolFailure(result: unknown) {
+  return Boolean(result && typeof result === 'object' && 'error' in result);
+}
+
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map((entry) => stableStringify(entry)).join(',')}]`;
+  }
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>).sort(([left], [right]) => left.localeCompare(right));
+    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${stableStringify(entry)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'undefined';
 }
 
 function isLikelyIncompleteToolResult(result: unknown): boolean {

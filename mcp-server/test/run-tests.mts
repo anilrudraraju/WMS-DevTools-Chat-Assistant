@@ -353,6 +353,28 @@ test('planApiFromSqlObject warns for mutating stored procedures', async () => {
   ]);
 });
 
+test('planApiFromSqlObject falls back to workspace stored procedure SQL when the database is unavailable', async () => {
+  const root = path.resolve(process.cwd(), '..');
+  const bridge = {
+    async waitUntilReady() { return true; },
+    async execute(command: string) {
+      if (command === 'mssql.getConnections') return [];
+      return [];
+    }
+  };
+
+  const result = await planApiFromSqlObject(root, bridge, {
+    sqlObjectType: 'storedProcedure',
+    schema: 'dbo',
+    name: 'usp_GetUserWithOutputParams'
+  }) as any;
+
+  assert.equal(result.plan.source, 'workspace');
+  assert.match(result.plan.steps[0], /workspace/i);
+  assert.ok(result.typeMapping.some((entry: any) => entry.direction === 'output'));
+  assert.match(result.warnings.join(' '), /workspace SQL definition/i);
+});
+
 test('build_assistant_context grounds answers in SSD docs', async () => {
   const bridge = {
     async waitUntilReady() { return true; },

@@ -126,7 +126,16 @@ function parseToolResponse(response: unknown) {
     throw new Error('MCP tool did not return text content.');
   }
 
-  return JSON.parse(first.text);
+  try {
+    return JSON.parse(first.text);
+  } catch (error) {
+    return {
+      error: 'INVALID_TOOL_RESULT',
+      message: 'MCP tool returned text that was not valid JSON.',
+      rawText: first.text,
+      parseError: error instanceof Error ? error.message : String(error)
+    };
+  }
 }
 
 function parseToolsListResponse(response: unknown): McpToolDefinition[] {
