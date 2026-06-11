@@ -143,14 +143,80 @@ function emitToolResultPreview(input: {
 function formatToolResultPreview(toolName: string, result: unknown) {
   const record = result && typeof result === 'object' ? result as Record<string, unknown> : undefined;
   const plan = record && typeof record.plan === 'object' ? record.plan as Record<string, unknown> : undefined;
+  const files = Array.isArray((record?.files)) ? record?.files as unknown[] : [];
+  const tables = Array.isArray((record?.tables)) ? record?.tables as unknown[] : [];
+  const procedures = Array.isArray((record?.procedures)) ? record?.procedures as unknown[] : [];
+  const storedProcedures = Array.isArray((record?.storedProcedures)) ? record?.storedProcedures as unknown[] : [];
+  const tableNames = Array.isArray((record?.tableNames)) ? record?.tableNames as unknown[] : [];
+  const viewNames = Array.isArray((record?.views)) ? record?.views as unknown[] : [];
+  const typeMapping = Array.isArray(plan?.typeMapping) ? plan?.typeMapping as unknown[] : [];
   const steps = Array.isArray(plan?.steps) ? plan?.steps as unknown[] : [];
   const warnings = Array.isArray(record?.warnings) ? record?.warnings as unknown[] : [];
   const questions = Array.isArray(record?.questions) ? record?.questions as unknown[] : [];
   const parts: string[] = [];
 
+  if (record?.error) {
+    parts.push(`**${escapeMarkdown(toolName)} failed**`);
+    parts.push(`- ${String(record.error)}`);
+    if (typeof record.message === 'string') parts.push(`- ${record.message}`);
+    return parts.join('\n');
+  }
+
   if (steps.length > 0) {
     parts.push(`**${escapeMarkdown(toolName)} progress**`);
     parts.push(...steps.map((step, index) => `${index + 1}. ${String(step)}`));
+  }
+
+  if (tables.length > 0) {
+    parts.push(`**${escapeMarkdown(toolName)} result**`);
+    parts.push(`- Found ${tables.length} table/view definition(s).`);
+    parts.push(...tables.slice(0, 5).map((table) => formatNamedSummary(table, ['schema', 'name', 'type', 'columns'])));
+  }
+
+  if (procedures.length > 0) {
+    parts.push(`**${escapeMarkdown(toolName)} result**`);
+    parts.push(`- Found ${procedures.length} stored procedure(s).`);
+    parts.push(...procedures.slice(0, 5).map((procedure) => formatNamedSummary(procedure, ['schema', 'name', 'parameters'])));
+  }
+
+  if (files.length > 0) {
+    parts.push(`**${escapeMarkdown(toolName)} result**`);
+    parts.push(`- Found ${files.length} workspace file summary item(s).`);
+    parts.push(...files.slice(0, 5).map((file) => formatNamedSummary(file, ['path', 'kind', 'name', 'route', 'model', 'target', 'storedProcedure'])));
+  }
+
+  if (storedProcedures.length > 0 || tableNames.length > 0 || viewNames.length > 0) {
+    parts.push(`**${escapeMarkdown(toolName)} result**`);
+    if (storedProcedures.length > 0) parts.push(`- Stored procedures: ${storedProcedures.length}`);
+    if (tableNames.length > 0) parts.push(`- Tables: ${tableNames.length}`);
+    if (viewNames.length > 0) parts.push(`- Views: ${viewNames.length}`);
+  }
+
+  if (typeof record?.skill === 'string') {
+    parts.push(`**${escapeMarkdown(toolName)} result**`);
+    parts.push(`- Selected skill: ${record.skill}`);
+  }
+
+  if (typeof record?.changelogCount === 'number' || tableNames.length > 0 || viewNames.length > 0) {
+    parts.push(`**${escapeMarkdown(toolName)} result**`);
+    if (typeof record?.changelogCount === 'number') parts.push(`- Changelog files: ${record.changelogCount}`);
+    if (storedProcedures.length > 0) parts.push(`- Stored procedures: ${storedProcedures.length}`);
+    if (tableNames.length > 0) parts.push(`- Tables: ${tableNames.length}`);
+    if (viewNames.length > 0) parts.push(`- Views: ${viewNames.length}`);
+  }
+
+  if (typeof record?.plan === 'object' && plan) {
+    parts.push(`**${escapeMarkdown(toolName)} plan summary**`);
+    if (typeof plan.apiName === 'string') parts.push(`- API: ${plan.apiName}`);
+    if (typeof plan.route === 'string') parts.push(`- Route: ${plan.route}`);
+    if (typeof plan.method === 'string') parts.push(`- Method: ${plan.method}`);
+    if (typeof plan.sqlObject === 'string') parts.push(`- SQL object: ${plan.sqlObject}`);
+    if (typeof plan.source === 'string') parts.push(`- Source: ${plan.source}`);
+  }
+
+  if (typeMapping.length > 0) {
+    parts.push(`**${escapeMarkdown(toolName)} type mapping**`);
+    parts.push(...typeMapping.slice(0, 8).map((entry) => formatNamedSummary(entry, ['sqlField', 'sqlParam', 'sqlType', 'ssdType', 'nullable', 'source'])));
   }
 
   if (warnings.length > 0) {
@@ -164,6 +230,19 @@ function formatToolResultPreview(toolName: string, result: unknown) {
   }
 
   return parts.join('\n');
+}
+
+function formatNamedSummary(item: unknown, fields: string[]) {
+  const record = item && typeof item === 'object' ? item as Record<string, unknown> : {};
+  const values = fields
+    .map((field) => {
+      const value = record[field];
+      if (value === undefined || value === null) return undefined;
+      if (Array.isArray(value)) return `${field}: ${value.length}`;
+      return `${field}: ${String(value)}`;
+    })
+    .filter(Boolean);
+  return `- ${values.length > 0 ? values.join(', ') : JSON.stringify(item)}`;
 }
 
 function escapeMarkdown(value: string) {
