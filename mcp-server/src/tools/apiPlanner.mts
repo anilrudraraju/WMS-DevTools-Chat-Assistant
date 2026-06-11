@@ -4,6 +4,16 @@ import type { BridgeClient } from '../ipc/bridgeClient.mts';
 import { isToolError } from '../errors.mts';
 import { readWorkspaceFiles } from './fileSystem.mts';
 import { listStoredProcedures, listTablesAndViews } from './introspection.mts';
+import {
+  mapSqlTypeToSsd,
+  renderCommandYaml,
+  renderControllerYaml,
+  renderHttpTest,
+  renderModelYaml,
+  renderQueryYaml,
+  toCamelCase,
+  toPascalCase
+} from '../templates/apiTemplates.mts';
 
 type SqlObjectType = 'table' | 'view' | 'storedProcedure';
 
@@ -104,37 +114,7 @@ export async function planApiFromSqlObject(
   return buildTableOrViewPlan(sqlObject, workspace, input);
 }
 
-export function mapSqlTypeToSsd(column: ColumnLike) {
-  const sqlType = column.type.toLowerCase();
-  if (sqlType === 'bigint') return { type: 'long' };
-  if (sqlType === 'smallint') return { type: 'short' };
-  if (sqlType === 'tinyint') return { type: 'byte' };
-  if (sqlType === 'bit') return { type: 'bool' };
-  if (sqlType === 'float') return { type: 'double' };
-  if (sqlType === 'real') return { type: 'float' };
-  if (['datetime', 'datetime2', 'date', 'smalldatetime'].includes(sqlType)) return { type: 'DateTime' };
-  if (sqlType === 'uniqueidentifier') return { type: 'Guid' };
-  if (['decimal', 'numeric'].includes(sqlType)) {
-    return {
-      type: 'decimal',
-      validation: {
-        precision: column.precision || undefined,
-        scale: column.scale ?? undefined
-      }
-    };
-  }
-  if (['money', 'smallmoney'].includes(sqlType)) {
-    return { type: 'decimal', validation: { precision: 19, scale: 4 } };
-  }
-  if (['nvarchar', 'varchar', 'char', 'nchar'].includes(sqlType)) {
-    return {
-      type: 'string',
-      validation: typeof column.maxLength === 'number' ? { maxLength: column.maxLength } : undefined
-    };
-  }
-  if (['int', 'string'].includes(sqlType)) return { type: sqlType };
-  return { type: 'string' };
-}
+export { mapSqlTypeToSsd };
 
 function buildTableOrViewPlan(sqlObject: SqlObjectLike, workspace: WorkspaceSummary, input: PlanInput) {
   const apiName = toPascalCase(input.apiName || stripKnownPrefix(sqlObject.name));
@@ -444,7 +424,7 @@ function buildStoredProcedurePlan(procedure: any, workspace: WorkspaceSummary, i
   filesToCreate.push({
     type: 'command',
     path: `MixedVerbsCRUD/command/${commandName}.cmd.yaml`,
-    preview: renderCommandYaml(commandName, procedure.name, modelName, method, parameters)
+    preview: renderCommandYaml(commandName, procedure.name, modelName, method, parameters, inferParameterSource)
   });
   filesToCreate.push({
     type: 'httpTest',
@@ -480,86 +460,6 @@ function buildStoredProcedurePlan(procedure: any, workspace: WorkspaceSummary, i
     questions: input.route ? [] : [`I suggested /api/${route}. Confirm this route before file generation.`],
     warnings
   };
-}
-
-function renderModelYaml(modelName: string, columns: ColumnLike[]) {
-  const lines = [
-    `name: ${modelName}`,
-    `displayName: "${toDisplayName(modelName)}"`,
-    'fields:'
-  ];
-  if (columns.length === 0) {
-    lines.push('  # TODO: confirm response fields for this stored procedure');
-  }
-  for (const column of columns) {
-    const mapped = mapSqlTypeToSsd(column);
-    const fieldName = toCamelCase(column.name);
-    lines.push(`  ${fieldName}:`);
-    lines.push(`    displayName: "${toDisplayName(fieldName)}"`);
-    lines.push(`    type: ${mapped.type}`);
-    if (mapped.validation) {
-      const validation = Object.entries(mapped.validation).filter(([, value]) => value !== undefined);
-      if (validation.length > 0) {
-        lines.push('    validation:');
-        for (const [key, value] of validation) lines.push(`      ${key}: ${value}`);
-      }
-    }
-  }
-  return lines.join('\n');
-}
-
-function renderQueryYaml(queryName: string, target: string, modelName: string) {
-  return [
-    `name: ${queryName}`,
-    `displayName: "${toDisplayName(queryName)}"`,
-    `target: ${target}`,
-    `model: ${modelName}`
-  ].join('\n');
-}
-
-function renderCommandYaml(commandName: string, procedureName: string, modelName: string, method: string, parameters: ColumnLike[]) {
-  const lines = [
-    `name: ${commandName}`,
-    `displayName: "${toDisplayName(commandName)}"`,
-    `method: ${method}`,
-    `storedProcedure: ${procedureName}`,
-    `model: ${modelName}`,
-    'parameters:'
-  ];
-  for (const parameter of parameters) {
-    const name = toCamelCase(String(parameter.name).replace(/^@/, ''));
-    const mapped = mapSqlTypeToSsd(parameter);
-    lines.push(`  ${name}:`);
-    if (parameter.direction === 'output') lines.push('    # output parameter');
-    lines.push(`    displayName: "${toDisplayName(name)}"`);
-    lines.push(`    source: ${inferParameterSource(name)}`);
-    lines.push(`    type: ${mapped.type}`);
-  }
-  if (parameters.length === 0) lines.push('  {}');
-  return lines.join('\n');
-}
-
-function renderControllerYaml(controllerName: string, displayNameSource: string, route: string, operations: string[]) {
-  return [
-    `name: ${controllerName}`,
-    `displayName: "${toDisplayName(displayNameSource)}"`,
-    `route: ${route}`,
-    'operations:',
-    ...operations.map((operation) => `  - ${operation}`)
-  ].join('\n');
-}
-
-function renderHttpTest(name: string, route: string, method: string) {
-  const upperMethod = method.toUpperCase();
-  return [
-    `### ${toDisplayName(name)}`,
-    `${upperMethod} http://localhost:{{port}}/api/${route}`,
-    'Content-Type: application/json',
-    '',
-    upperMethod === 'GET' ? `### ${toDisplayName(name)} - with OData filter` : '',
-    upperMethod === 'GET' ? `${upperMethod} http://localhost:{{port}}/api/${route}?$top=10` : '',
-    upperMethod === 'GET' ? 'Content-Type: application/json' : ''
-  ].filter(Boolean).join('\n');
 }
 
 function findTableOrView(result: unknown, type: SqlObjectType, schema: string, name: string) {
@@ -628,20 +528,6 @@ function inferModelName(apiName: string) {
   return singularize(apiName.replace(/^Get/i, '').replace(/^List/i, '').replace(/^Search/i, '') || apiName);
 }
 
-function toPascalCase(value: string) {
-  return value
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .split(/[^A-Za-z0-9]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join('');
-}
-
-function toCamelCase(value: string) {
-  const pascal = toPascalCase(value);
-  return pascal.charAt(0).toLowerCase() + pascal.slice(1);
-}
-
 function toKebabCase(value: string) {
   return value
     .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
@@ -652,10 +538,6 @@ function toKebabCase(value: string) {
 
 function normalizeRoute(value: string) {
   return value.replace(/^\/?api\//i, '').replace(/^\/+|\/+$/g, '') || 'api';
-}
-
-function toDisplayName(value: string) {
-  return toPascalCase(value).replace(/([a-z0-9])([A-Z])/g, '$1 $2');
 }
 
 function singularize(value: string) {

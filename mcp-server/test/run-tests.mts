@@ -10,6 +10,7 @@ import { listStoredProcedures } from '../src/tools/introspection.mts';
 import { createToolRegistry } from '../src/tools/registry.mts';
 import { summarizeDatabaseFolder } from '../src/tools/changelog.mts';
 import { mapSqlTypeToSsd, planApiFromSqlObject } from '../src/tools/apiPlanner.mts';
+import { renderModelYaml, renderQueryYaml } from '../src/templates/apiTemplates.mts';
 
 const tests: { name: string; fn: () => Promise<void> | void }[] = [];
 const test = (name: string, fn: () => Promise<void> | void) => tests.push({ name, fn });
@@ -131,6 +132,25 @@ test('mapSqlTypeToSsd maps common SQL Server types to SSD types', () => {
     type: 'decimal',
     validation: { precision: 10, scale: 2 }
   });
+});
+
+test('API templates render reusable SSD YAML previews', () => {
+  const model = renderModelYaml('ActiveUsersWithOrders', [
+    { name: 'UserName', type: 'nvarchar', maxLength: 100 },
+    { name: 'TotalOrderAmount', type: 'decimal', precision: 10, scale: 2 }
+  ]);
+
+  assert.match(model, /name: ActiveUsersWithOrders/);
+  assert.match(model, /userName:/);
+  assert.match(model, /maxLength: 100/);
+  assert.match(model, /totalOrderAmount:/);
+  assert.match(model, /precision: 10/);
+  assert.equal(renderQueryYaml('GetActiveUsersWithOrders', 'vw_ActiveUsersWithOrders', 'ActiveUsersWithOrders'), [
+    'name: GetActiveUsersWithOrders',
+    'displayName: "Get Active Users With Orders"',
+    'target: vw_ActiveUsersWithOrders',
+    'model: ActiveUsersWithOrders'
+  ].join('\n'));
 });
 
 test('planApiFromSqlObject creates a read-only view API plan with type mappings', async () => {
