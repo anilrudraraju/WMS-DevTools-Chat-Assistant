@@ -129,6 +129,7 @@ function parseToolResponse(response: unknown) {
   try {
     return JSON.parse(first.text);
   } catch (error) {
+    console.error('[WMS RAW LEN]', first.text.length, '[WMS RAW]', JSON.stringify(first.text));
     return {
       error: 'INVALID_TOOL_RESULT',
       message: 'MCP tool returned text that was not valid JSON.',
