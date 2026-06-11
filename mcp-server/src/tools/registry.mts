@@ -108,7 +108,6 @@ export function createToolRegistry(options: RegistryOptions) {
         apiName: { type: 'string' },
         route: { type: 'string' },
         method: { type: 'string' },
-        confirmationId: { type: 'string' },
         confirmed: { type: 'boolean' }
       },
       additionalProperties: false
@@ -126,7 +125,6 @@ export function createToolRegistry(options: RegistryOptions) {
         path: { type: 'string' },
         content: { type: 'string' },
         kind: { type: 'string' },
-        confirmationId: { type: 'string' },
         confirmed: { type: 'boolean' }
       },
       additionalProperties: false

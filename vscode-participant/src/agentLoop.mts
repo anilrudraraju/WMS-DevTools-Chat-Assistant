@@ -3,6 +3,17 @@ import { type McpToolDefinition, startMcpSession } from './mcpClient.mjs';
 
 const MAX_TOOL_ROUNDS = 6;
 
+interface PendingApiWriteRequest {
+  sqlObjectType: string;
+  schema: string;
+  name: string;
+  apiName?: string;
+  route?: string;
+  method?: string;
+}
+
+const pendingApiWriteRequests = new Map<string, PendingApiWriteRequest>();
+
 export async function runWmsAgentLoop(input: {
   model: vscode.LanguageModelChat;
   prompt: string;
@@ -20,6 +31,31 @@ export async function runWmsAgentLoop(input: {
     const lmTools = toLanguageModelTools(mcpTools);
     const failedToolSignatures = new Map<string, unknown>();
     const disabledToolNames = new Set<string>();
+    const promptIsConfirmation = isAffirmativeWritePrompt(input.prompt);
+    const pendingEntries = [...pendingApiWriteRequests.entries()];
+    if (promptIsConfirmation && pendingEntries.length > 0) {
+      const [objectKey, pendingApiWriteRequest] = pendingEntries.at(-1)!;
+      if (pendingEntries.length > 1) {
+        input.log('Multiple pending plans: ' + [...pendingApiWriteRequests.keys()].join(', ') + ' — writing most recent');
+      }
+
+      emitActivity(input, `Writing the files you confirmed for ${pendingApiWriteRequest.schema}.${pendingApiWriteRequest.name}.`);
+      const result = await safeCallTool(async () => session.callTool('create_api_from_sql_object', {
+        ...pendingApiWriteRequest,
+        confirmed: true
+      }));
+      emitActivity(input, buildToolStatusMessage('create_api_from_sql_object', pendingApiWriteRequest.name, asRecord(pendingApiWriteRequest), result, isToolFailure(result)));
+      emitToolResultPreview(input, 'create_api_from_sql_object', result);
+      const text = isToolFailure(result)
+        ? 'I could not write the files.'
+        : `Done - API files written for ${pendingApiWriteRequest.schema}.${pendingApiWriteRequest.name}.`;
+      input.stream.markdown(text);
+      pendingApiWriteRequests.delete(objectKey);
+      if (pendingApiWriteRequests.size === 0) {
+        pendingApiWriteRequests.clear();
+      }
+      return text;
+    }
 
     const messages: vscode.LanguageModelChatMessage[] = [
       vscode.LanguageModelChatMessage.User([
@@ -29,7 +65,6 @@ export async function runWmsAgentLoop(input: {
         '- You have access to MCP tools. Use them when current database or workspace facts are needed.',
         '- When the user asks to plan or create an API for a specific named table, view, or stored procedure, call plan_api_from_sql_object DIRECTLY with the sqlObjectType and name. Do NOT call list_tables_and_views or list_stored_procedures first.',
         '- plan_api_from_sql_object reads checked-in workspace YAML definitions when the live database is unavailable, so it works even without a database connection.',
-        '- When the user asks to actually create table or view API files, call create_api_from_sql_object after the plan is ready. Use the confirmationId returned by the tool for the write pass.',
         '- After showing a successful API plan preview, always ask the user: "Would you like me to write these files to the workspace?" Do not write files until they confirm.',
         '- When the user confirms they want the files written, call create_api_from_sql_object with the same sqlObjectType, schema, and name as the plan, plus confirmed: true. This will write all four files at once.',
         '- write_yaml_file is for writing a single file only. Use create_api_from_sql_object for full API generation.',
@@ -138,6 +173,31 @@ export async function runWmsAgentLoop(input: {
       if (needsMoreTools) {
         emitActivity(input, 'I still need a little more context, so I am taking another pass.');
         continue;
+      }
+
+      const successfulPlan = toolResults.find((entry) =>
+        entry.name === 'plan_api_from_sql_object'
+        && !isToolFailure(entry.result)
+        && Boolean((entry.result as any)?.plan)
+      );
+      if (successfulPlan) {
+        const plan = (successfulPlan.result as any).plan as Record<string, unknown>;
+        const schema = String((successfulPlan.input as any)?.schema ?? 'dbo');
+        const name = String((successfulPlan.input as any)?.name ?? '');
+        const objectKey = `${schema}.${name}`;
+        const request: PendingApiWriteRequest = {
+          sqlObjectType: String((successfulPlan.input as any)?.sqlObjectType ?? ''),
+          schema,
+          name,
+          apiName: typeof plan.apiName === 'string' ? plan.apiName : undefined,
+          route: typeof plan.route === 'string' ? plan.route : undefined,
+          method: typeof plan.method === 'string' ? plan.method : undefined
+        };
+        pendingApiWriteRequests.delete(objectKey);
+        pendingApiWriteRequests.set(objectKey, request);
+        const question = 'Would you like me to write these files to the workspace?';
+        input.stream.markdown(question);
+        return question;
       }
 
       emitActivity(input, 'I have enough to put together the result now.');
@@ -356,6 +416,11 @@ function stableStringify(value: unknown): string {
     return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${stableStringify(entry)}`).join(',')}}`;
   }
   return JSON.stringify(value) ?? 'undefined';
+}
+
+function isAffirmativeWritePrompt(prompt: string) {
+  const normalized = prompt.trim().toLowerCase();
+  return /^(y|yes|yeah|yep|sure|ok|okay|go ahead|please do|do it|write them|please write|confirm)\b/.test(normalized);
 }
 
 function isLikelyIncompleteToolResult(result: unknown): boolean {

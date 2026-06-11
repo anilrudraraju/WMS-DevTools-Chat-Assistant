@@ -2,7 +2,7 @@
 
 Use this skill when the user asks to create, build, generate, make, add, or write a SQL Service Designer API or endpoint.
 
-Current capability: Phase 2A API planning is enabled. File generation is not enabled until Phase 2B write tools are added.
+Current capability: Phase 2B is enabled. API planning and file generation are both available.
 
 Before generating any API plan, reason through these questions and reflect the result in the plan:
 
@@ -24,6 +24,12 @@ When a user asks to create or plan an API:
 3. If object type is ambiguous, ask a short clarification question.
 4. Present the plan in dependency order: model -> command/query -> controller -> test file.
 5. Include warnings, unresolved questions, and type mappings.
-6. If the user asks you to write files, explain that writes are Phase 2B and are not enabled yet.
+6. If the user asks to create, generate, or write files (not just plan or preview), follow this two-step confirmation flow:
+   - Step 1: Call `plan_api_from_sql_object` first to get the plan. Show it to the user in full.
+   - Step 2: Ask the user explicitly: "Would you like me to write these files to the workspace?"
+   - Step 3: If the user confirms (says yes, go ahead, write them, etc.), call `create_api_from_sql_object` with the same sqlObjectType, schema, and name as the plan, plus confirmed: true.
+   - Step 4: `create_api_from_sql_object` writes all four files in one call. Report which files were written.
+   - Never call `create_api_from_sql_object` without explicit user confirmation in the current conversation turn.
+   - Never skip the plan step — always show the plan before asking for confirmation.
 
 For tables and views, prefer a read-only GET query endpoint. For stored procedures, default to POST for command planning and warn when the procedure name suggests a mutating operation.

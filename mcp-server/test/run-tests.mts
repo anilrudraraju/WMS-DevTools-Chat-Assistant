@@ -376,7 +376,7 @@ test('planApiFromSqlObject falls back to workspace stored procedure SQL when the
   assert.match(result.warnings.join(' '), /workspace SQL definition/i);
 });
 
-test('createApiFromSqlObject stages and writes table API files with confirmation', async () => {
+test('createApiFromSqlObject previews and writes table API files with confirmation', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wms-api-write-'));
   const bridge = fakeBridge({
     tableRows: [
@@ -401,8 +401,7 @@ test('createApiFromSqlObject stages and writes table API files with confirmation
     name: 'vw_ActiveUsers'
   }) as any;
 
-  assert.equal(preview.confirmationRequired, true);
-  assert.ok(typeof preview.confirmationId === 'string');
+  assert.equal(preview.preview, true);
   assert.match(preview.message, /Preview ready/i);
   assert.equal(preview.files.length, 4);
 
@@ -411,7 +410,6 @@ test('createApiFromSqlObject stages and writes table API files with confirmation
     schema: 'dbo',
     name: 'vw_ActiveUsers',
     confirmed: true,
-    confirmationId: preview.confirmationId
   }) as any;
 
   assert.equal(written.ok, true);

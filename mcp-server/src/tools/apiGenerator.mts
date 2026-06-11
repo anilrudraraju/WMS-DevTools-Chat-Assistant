@@ -1,7 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { BridgeClient } from '../ipc/bridgeClient.mts';
-import { consumeConfirmation, stageConfirmation } from '../agent/confirmation.mts';
 import { planApiFromSqlObject } from './apiPlanner.mts';
 import {
   renderControllerYaml,
@@ -26,7 +25,6 @@ interface GeneratorInput {
   apiName?: string;
   route?: string;
   method?: string;
-  confirmationId?: string;
   confirmed?: boolean;
 }
 
@@ -41,12 +39,6 @@ interface PlanFileSpec {
   type?: string;
   path?: string;
   preview?: string;
-}
-
-interface PreviewPayload {
-  plan: unknown;
-  files: WriteSpec[];
-  warnings: string[];
 }
 
 export async function createApiFromSqlObject(
@@ -74,14 +66,8 @@ export async function createApiFromSqlObject(
   ];
 
   if (!input.confirmed) {
-    const confirmationId = stageConfirmation<PreviewPayload>('create_api_from_sql_object', {
-      plan: planResult.plan,
-      files,
-      warnings
-    });
     return {
-      confirmationRequired: true,
-      confirmationId,
+      preview: true,
       plan: planResult.plan,
       files: files.map(({ path: filePath, content, kind }) => ({
         kind,
@@ -90,32 +76,21 @@ export async function createApiFromSqlObject(
       })),
       warnings,
       questions: planResult.questions ?? [],
-      message: 'Preview ready. Re-run with confirmed: true and this confirmationId to write the files.'
-    };
-  }
-
-  const staged = consumeConfirmation<PreviewPayload>('create_api_from_sql_object', String(input.confirmationId ?? ''));
-  if (!staged) {
-    return {
-      error: 'CONFIRMATION_REQUIRED',
-      message: 'No matching pending API creation confirmation was found.',
-      plan: planResult.plan,
-      warnings
+      message: 'Preview ready. Re-run with confirmed: true to write the files.'
     };
   }
 
   const writtenFiles = [];
-  for (const file of staged.files) {
+  for (const file of files) {
     await writeFileWithValidation(workspaceRoot, file);
     writtenFiles.push(file.path);
   }
 
   return {
     ok: true,
-    confirmationId: input.confirmationId,
-    plan: staged.plan,
+    plan: planResult.plan,
     writtenFiles,
-    warnings: staged.warnings
+    warnings
   };
 }
 
@@ -125,7 +100,6 @@ export async function writeYamlFile(
     path?: string;
     content?: string;
     kind?: 'model' | 'query' | 'controller' | 'httpTest';
-    confirmationId?: string;
     confirmed?: boolean;
   }
 ) {
@@ -134,39 +108,24 @@ export async function writeYamlFile(
   const kind = input.kind ?? inferKindFromPath(filePath);
 
   if (!input.confirmed) {
-    const confirmationId = stageConfirmation('write_yaml_file', {
-      path: filePath,
-      content,
-      kind
-    });
     return {
-      confirmationRequired: true,
-      confirmationId,
+      preview: true,
       path: filePath,
       kind,
       preview: content,
-      message: 'Preview ready. Re-run with confirmed: true and this confirmationId to write the file.'
+      message: 'Preview ready. Re-run with confirmed: true to write the file.'
     };
   }
-
-  const staged = consumeConfirmation<{ path: string; content: string; kind: string }>('write_yaml_file', String(input.confirmationId ?? ''));
-  if (!staged) {
-    return {
-      error: 'CONFIRMATION_REQUIRED',
-      message: 'No matching pending file write confirmation was found.'
-    };
-  }
-
   await writeFileWithValidation(workspaceRoot, {
-    path: staged.path,
-    absolutePath: resolveWorkspacePath(workspaceRoot, staged.path),
-    content: staged.content,
-    kind: staged.kind as WriteSpec['kind']
+    path: filePath,
+    absolutePath: resolveWorkspacePath(workspaceRoot, filePath),
+    content,
+    kind
   });
   return {
     ok: true,
-    path: staged.path,
-    kind: staged.kind
+    path: filePath,
+    kind
   };
 }
 
