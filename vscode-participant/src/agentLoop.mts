@@ -12,10 +12,11 @@ export async function runWmsAgentLoop(input: {
   log: (message: string) => void;
 }): Promise<string> {
   const session = startMcpSession();
+  const visibleTrace: string[] = [];
   try {
-    emitActivity(input, 'Connecting to MCP server...');
+    emitActivity(input, 'Connecting to MCP server...', visibleTrace);
     await session.initialize();
-    emitActivity(input, 'Loading available MCP tools...');
+    emitActivity(input, 'Loading available MCP tools...', visibleTrace);
     const mcpTools = await session.listTools();
     const lmTools = toLanguageModelTools(mcpTools);
 
@@ -42,7 +43,7 @@ export async function runWmsAgentLoop(input: {
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
       input.log(`agent loop round ${round + 1}: sending request with ${lmTools.length} tools`);
-      emitActivity(input, `Asking Copilot to inspect the request, round ${round + 1}...`);
+      emitActivity(input, `Asking Copilot to inspect the request, round ${round + 1}...`, visibleTrace);
       const response = await input.model.sendRequest(messages, {
         tools: lmTools,
         toolMode: vscode.LanguageModelChatToolMode.Auto
@@ -73,12 +74,12 @@ export async function runWmsAgentLoop(input: {
       const toolResults: Array<{ name: string; input: Record<string, unknown>; result: unknown }> = [];
       const toolResultParts: vscode.LanguageModelToolResultPart[] = [];
       for (const toolCall of toolCalls) {
-        emitActivity(input, `Calling MCP tool: ${toolCall.name}`);
+        emitActivity(input, `Calling MCP tool: ${toolCall.name}`, visibleTrace);
         input.log(`calling MCP tool: ${toolCall.name}`);
         const result = await safeCallTool(async () => session.callTool(toolCall.name, asRecord(toolCall.input)));
         toolResults.push({ name: toolCall.name, input: asRecord(toolCall.input), result });
-        emitActivity(input, `MCP tool returned: ${toolCall.name}`);
-        emitToolResultPreview(input, toolCall.name, result);
+        emitActivity(input, `MCP tool returned: ${toolCall.name}`, visibleTrace);
+        emitToolResultPreview(input, toolCall.name, result, visibleTrace);
         toolResultParts.push(new vscode.LanguageModelToolResultPart(toolCall.callId, [
           new vscode.LanguageModelTextPart(JSON.stringify(result, null, 2))
         ]));
@@ -88,11 +89,12 @@ export async function runWmsAgentLoop(input: {
       const needsMoreTools = toolResults.some((entry) => isLikelyIncompleteToolResult(entry.result));
 
       if (needsMoreTools) {
-        emitActivity(input, 'Tool results still look incomplete; asking Copilot to continue...');
+        emitActivity(input, 'Tool results still look incomplete; asking Copilot to continue...', visibleTrace);
         continue;
       }
 
-      emitActivity(input, 'Finalizing answer from tool results...');
+      emitActivity(input, 'Finalizing answer from tool results...', visibleTrace);
+      flushVisibleTrace(input, visibleTrace);
       const finalResponse = await input.model.sendRequest([
         ...messages,
         vscode.LanguageModelChatMessage.User([
@@ -114,6 +116,7 @@ export async function runWmsAgentLoop(input: {
     }
 
     const message = 'I reached the tool-call limit before producing a final answer. Please try a narrower request.';
+    flushVisibleTrace(input, visibleTrace);
     input.stream.markdown(message);
     return message;
   } finally {
@@ -124,20 +127,31 @@ export async function runWmsAgentLoop(input: {
 function emitActivity(input: {
   stream: vscode.ChatResponseStream;
   log: (message: string) => void;
-}, message: string) {
+}, message: string, visibleTrace: string[]) {
   input.stream.progress(message);
   input.stream.markdown(`\n> ${message}`);
+  visibleTrace.push(`> ${message}`);
   input.log(`activity: ${message}`);
 }
 
 function emitToolResultPreview(input: {
   stream: vscode.ChatResponseStream;
   log: (message: string) => void;
-}, toolName: string, result: unknown) {
+}, toolName: string, result: unknown, visibleTrace: string[]) {
   const preview = formatToolResultPreview(toolName, result);
   if (!preview) return;
   input.stream.markdown(`\n${preview}`);
+  visibleTrace.push(preview);
   input.log(`tool preview emitted for ${toolName}`);
+}
+
+function flushVisibleTrace(input: {
+  stream: vscode.ChatResponseStream;
+  log: (message: string) => void;
+}, visibleTrace: string[]) {
+  if (visibleTrace.length === 0) return;
+  input.stream.markdown(`\n**Tool activity**\n\n${visibleTrace.join('\n\n')}\n`);
+  input.log('tool activity trace flushed to chat');
 }
 
 function formatToolResultPreview(toolName: string, result: unknown) {
