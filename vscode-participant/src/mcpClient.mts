@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
-import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import path from 'node:path';
 
 export async function selectCopilotModel(): Promise<vscode.LanguageModelChat | undefined> {
@@ -61,40 +62,40 @@ export function startMcpSession() {
   const workspaceRoot = getWorkspaceRoot();
   const serverPath = path.join(workspaceRoot, 'mcp-server', 'src', 'index.mts');
   console.log(`[WMS DevTools] Starting MCP server: ${serverPath}`);
-  const child = spawn('node', ['--experimental-strip-types', serverPath, 'serve'], {
+
+  const transport = new StdioClientTransport({
+    command: 'node',
+    args: ['--experimental-strip-types', serverPath, 'serve'],
     cwd: workspaceRoot,
     env: {
       ...process.env,
       WMS_WORKSPACE_ROOT: workspaceRoot
-    },
-    stdio: ['pipe', 'pipe', 'pipe']
-  }) as ChildProcessWithoutNullStreams;
+    } as Record<string, string>
+  });
 
-  const client = new JsonRpcStdioClient(child);
+  const client = new Client({
+    name: 'wms-devtools-chat-participant',
+    version: '0.1.0'
+  });
   let initialized = false;
 
   return {
     async initialize() {
       if (initialized) return;
       console.log('[WMS DevTools] MCP initialize request');
-      await client.request('initialize', {
-        protocolVersion: '2024-11-05',
-        capabilities: {},
-        clientInfo: { name: 'wms-devtools-chat-participant', version: '0.1.0' }
-      });
+      await client.connect(transport);
       console.log('[WMS DevTools] MCP initialized');
-      client.notify('notifications/initialized', {});
       initialized = true;
     },
     async listTools(): Promise<McpToolDefinition[]> {
       console.log('[WMS DevTools] MCP tools/list request');
-      const response = await client.request('tools/list', {});
+      const response = await client.listTools();
       console.log('[WMS DevTools] MCP tools/list response');
       return parseToolsListResponse(response);
     },
     async callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
       console.log(`[WMS DevTools] MCP tool call request: ${name}`);
-      const response = await client.request('tools/call', {
+      const response = await client.callTool({
         name,
         arguments: args
       });
@@ -103,7 +104,7 @@ export function startMcpSession() {
     },
     dispose() {
       console.log('[WMS DevTools] Stopping MCP server');
-      child.kill();
+      void client.close();
     }
   };
 }
@@ -162,113 +163,4 @@ function isAssistantContext(value: unknown): value is { skill: string; systemPro
     typeof (value as { skill?: unknown }).skill === 'string' &&
     typeof (value as { systemPrompt?: unknown }).systemPrompt === 'string'
   );
-}
-
-class JsonRpcStdioClient {
-  private buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0);
-  private nextId = 1;
-  private pending = new Map<number, {
-    resolve: (value: unknown) => void;
-    reject: (error: Error) => void;
-  }>();
-
-  constructor(private child: ChildProcessWithoutNullStreams) {
-    child.stdout.on('data', (chunk: Buffer) => this.read(chunk));
-    child.stderr.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8').trim();
-      if (text) console.warn(`[WMS DevTools] MCP stderr: ${text}`);
-    });
-    child.on('error', (error) => this.rejectAll(error));
-    child.on('exit', (code) => {
-      if (this.pending.size > 0) {
-        this.rejectAll(new Error(`MCP server exited before responding. Exit code: ${code}`));
-      }
-    });
-  }
-
-  request(method: string, params: unknown): Promise<unknown> {
-    const id = this.nextId++;
-    const message = { jsonrpc: '2.0', id, method, params };
-
-    return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`Timed out waiting for MCP method: ${method}`));
-      }, 10000);
-
-      this.pending.set(id, {
-        resolve: (value) => {
-          clearTimeout(timeout);
-          resolve(value);
-        },
-        reject: (error) => {
-          clearTimeout(timeout);
-          reject(error);
-        }
-      });
-      this.write(message);
-    });
-  }
-
-  notify(method: string, params: unknown) {
-    this.write({ jsonrpc: '2.0', method, params });
-  }
-
-  private read(chunk: Buffer) {
-    this.buffer = Buffer.concat([this.buffer, chunk]);
-
-    while (true) {
-      const parsed = readFrame(this.buffer);
-      if (!parsed) break;
-      this.buffer = parsed.remaining;
-      this.handleMessage(parsed.message);
-    }
-  }
-
-  private handleMessage(message: unknown) {
-    const id = (message as { id?: unknown }).id;
-    if (typeof id !== 'number') return;
-
-    const pending = this.pending.get(id);
-    if (!pending) return;
-
-    this.pending.delete(id);
-    const error = (message as { error?: { message?: string } }).error;
-    if (error) {
-      pending.reject(new Error(error.message ?? 'Unknown MCP error.'));
-      return;
-    }
-
-    pending.resolve((message as { result?: unknown }).result);
-  }
-
-  private write(message: unknown) {
-    const body = JSON.stringify(message);
-    this.child.stdin.write(`Content-Length: ${Buffer.byteLength(body, 'utf8')}\r\n\r\n${body}`);
-  }
-
-  private rejectAll(error: Error) {
-    for (const pending of this.pending.values()) {
-      pending.reject(error);
-    }
-    this.pending.clear();
-  }
-}
-
-function readFrame(buffer: Buffer<ArrayBufferLike>) {
-  const headerEnd = buffer.indexOf('\r\n\r\n');
-  if (headerEnd === -1) return null;
-
-  const header = buffer.subarray(0, headerEnd).toString('utf8');
-  const match = header.match(/Content-Length:\s*(\d+)/i);
-  if (!match) throw new Error('Missing Content-Length header from MCP server.');
-
-  const messageStart = headerEnd + 4;
-  const messageEnd = messageStart + Number(match[1]);
-  if (buffer.length < messageEnd) return null;
-
-  return {
-    message: JSON.parse(buffer.subarray(messageStart, messageEnd).toString('utf8')),
-    remaining: buffer.subarray(messageEnd)
-  };
 }
