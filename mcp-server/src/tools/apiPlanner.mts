@@ -94,16 +94,25 @@ export async function planApiFromSqlObject(
     return buildStoredProcedurePlan(procedure, workspace, input);
   }
 
+  const workspaceFallback = await readSqlObjectFromWorkspace(workspaceRoot, sqlObjectType, schema, name);
+  if (workspaceFallback) {
+    return buildTableOrViewPlan(workspaceFallback, workspace, input);
+  }
+
   const objects = await listTablesAndViews(bridge);
   if (isToolError(objects)) {
-    const fallback = await readSqlObjectFromWorkspace(workspaceRoot, sqlObjectType, schema, name);
-    if (fallback) return buildTableOrViewPlan(fallback, workspace, input);
-    return objects;
+    return {
+      plan: null,
+      typeMapping: [],
+      questions: [],
+      warnings: [
+        objects.message,
+        `No matching ${sqlObjectType} YAML was found in the workspace Database folder for ${schema}.${name}.`
+      ]
+    };
   }
   const sqlObject = findTableOrView(objects, sqlObjectType, schema, name);
   if (!sqlObject) {
-    const fallback = await readSqlObjectFromWorkspace(workspaceRoot, sqlObjectType, schema, name);
-    if (fallback) return buildTableOrViewPlan(fallback, workspace, input);
     return {
       plan: null,
       typeMapping: [],
@@ -130,7 +139,9 @@ function buildTableOrViewPlan(sqlObject: SqlObjectLike, workspace: WorkspaceSumm
     sqlField: column.name,
     sqlType: describeSqlType(column),
     ssdType: mapSqlTypeToSsd(column).type,
-    validation: mapSqlTypeToSsd(column).validation
+    validation: mapSqlTypeToSsd(column).validation,
+    nullable: column.nullable ?? undefined,
+    source: sqlObject.source ?? 'database'
   }));
 
   const filesToCreate = [];
@@ -173,6 +184,8 @@ function buildTableOrViewPlan(sqlObject: SqlObjectLike, workspace: WorkspaceSumm
       route: `/api/${route}`,
       method,
       sqlObject: `${sqlObject.schema ?? 'dbo'}.${sqlObject.name}`,
+      source: sqlObject.source ?? 'database',
+      steps: buildTableOrViewSteps(sqlObject, modelExists, controller, method, route),
       filesToCreate,
       filesToUpdate
     },
@@ -210,8 +223,8 @@ async function readSqlObjectFromWorkspace(
         ...view,
         source: 'workspace',
         fallbackWarnings: [
-          'Live DB introspection is unavailable, so this plan was inferred from SQL Service Designer changelog YAML files.',
-          'View nullable behavior and derived aggregate result shapes should be validated against the live database before writing files.'
+          'Live DB introspection was skipped because a matching workspace YAML definition was found.',
+          'This plan is inferred from the SQL Service Designer changelog YAML files and should match the checked-in view definition.'
         ]
       }
     : undefined;
@@ -308,25 +321,30 @@ function inferViewColumns(selectQuery: string, tables: SqlObjectLike[]): ColumnL
 }
 
 function inferViewColumn(expression: string, aliasToTable: Map<string, SqlObjectLike>): ColumnLike {
+  const normalized = stripWrappingFunctions(expression);
   const alias = expression.match(/\s+AS\s+([A-Za-z0-9_]+)\s*$/i)?.[1]
     ?? expression.match(/\.([A-Za-z0-9_]+)\s*$/)?.[1]
     ?? toPascalCase(expression);
-  const sourceRef = expression.match(/\b([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\b/);
+  const sourceRef = normalized.match(/\b([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\b/);
   if (sourceRef && !/\b(COUNT|SUM|AVG|MIN|MAX|ISNULL|COALESCE)\s*\(/i.test(expression)) {
     const table = aliasToTable.get(sourceRef[1]);
     const column = table?.columns.find((candidate) => same(candidate.name, sourceRef[2]));
-    if (column) return { ...column, name: alias };
+    if (column) return { ...column, name: alias, nullable: column.nullable };
   }
 
-  if (/\bCOUNT\s*\(/i.test(expression)) return { name: alias, type: 'int' };
-  const sumRef = expression.match(/\bSUM\s*\(\s*([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\s*\)/i);
+  if (/\bCOUNT\s*\(/i.test(expression)) return { name: alias, type: 'int', nullable: false };
+  const sumRef = normalized.match(/\bSUM\s*\(\s*([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\s*\)/i);
   if (sumRef) {
     const table = aliasToTable.get(sumRef[1]);
     const column = table?.columns.find((candidate) => same(candidate.name, sumRef[2]));
-    if (column) return { ...column, name: alias };
+    if (column) return { ...column, name: alias, nullable: false };
   }
 
-  return { name: alias, type: 'string' };
+  if (/\b(ISNULL|COALESCE)\s*\(/i.test(expression)) {
+    return { name: alias, type: 'string', nullable: false };
+  }
+
+  return { name: alias, type: 'string', nullable: true };
 }
 
 function parseSqlType(sqlType: string): Omit<ColumnLike, 'name'> {
@@ -386,6 +404,35 @@ async function findFiles(root: string, predicate: (filePath: string) => boolean)
 
 function matchScalar(content: string, pattern: RegExp): string | undefined {
   return content.match(pattern)?.[1]?.trim().replace(/^["']|["']$/g, '');
+}
+
+function stripWrappingFunctions(expression: string) {
+  return expression
+    .replace(/^\s*ISNULL\s*\(\s*/i, '')
+    .replace(/^\s*COALESCE\s*\(\s*/i, '')
+    .replace(/,\s*0\s*\)\s*$/i, '')
+    .replace(/\)\s*$/i, '')
+    .trim();
+}
+
+function buildTableOrViewSteps(
+  sqlObject: SqlObjectLike,
+  modelExists: boolean,
+  controller: { path: string; name?: string } | undefined,
+  method: string,
+  route: string
+) {
+  return [
+    `Matched ${sqlObject.source ?? 'database'} definition for ${sqlObject.schema}.${sqlObject.name}.`,
+    `Mapped ${sqlObject.columns.length} output field(s) from the SQL object definition.`,
+    modelExists
+      ? 'Reused the existing model file in the workspace.'
+      : 'Prepared a new model file preview.',
+    controller
+      ? `Will update the existing controller at ${controller.path}.`
+      : 'Prepared a new controller file preview.',
+    `Prepared a ${method} endpoint at /api/${route}.`
+  ];
 }
 
 function buildStoredProcedurePlan(procedure: any, workspace: WorkspaceSummary, input: PlanInput) {

@@ -41,6 +41,23 @@ test('bridge client returns BRIDGE_NOT_READY after readiness attempts fail', asy
   assert.deepEqual(await bridge.execute('mssql.getConnections'), ToolErrors.bridgeNotReady);
 });
 
+test('bridge client returns BRIDGE_TIMEOUT when a request stalls', async () => {
+  let callCount = 0;
+  const bridge = createBridgeClient({
+    attempts: 1,
+    intervalMs: 0,
+    requestTimeoutMs: 5,
+    sleep: async () => undefined,
+    fetchImpl: async () => {
+      callCount += 1;
+      if (callCount === 1) return { ok: true } as Response;
+      return new Promise(() => undefined);
+    }
+  });
+
+  assert.deepEqual(await bridge.execute('mssql.getConnections'), ToolErrors.bridgeTimeout);
+});
+
 test('readWorkspaceFiles returns summaries by default', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wms-assistant-'));
   await fs.mkdir(path.join(root, 'api'), { recursive: true });
@@ -235,7 +252,7 @@ test('planApiFromSqlObject falls back to Database YAML when live DB is unavailab
   assert.equal(result.plan.filesToCreate.find((file: any) => file.type === 'controller').path, 'MixedVerbsCRUD/controller/ActiveUsersWithOrdersController.ctl.yaml');
   assert.match(result.plan.filesToCreate.find((file: any) => file.type === 'query').preview, /model: ActiveUsersWithOrders/);
   assert.match(result.plan.filesToCreate.find((file: any) => file.type === 'controller').preview, /name: ActiveUsersWithOrdersController/);
-  assert.match(result.warnings.join('\n'), /inferred from SQL Service Designer changelog YAML files/);
+  assert.match(result.warnings.join('\n'), /inferred from the SQL Service Designer changelog YAML files|workspace YAML definition/);
   assert.deepEqual(result.typeMapping.map((entry: any) => [entry.sqlField, entry.sqlType, entry.ssdType]), [
     ['UserId', 'int', 'int'],
     ['UserName', 'nvarchar(100)', 'string'],
@@ -250,6 +267,37 @@ test('planApiFromSqlObject falls back to Database YAML when live DB is unavailab
   ]);
   assert.match(result.plan.filesToCreate[0].preview, /userName:/);
   assert.match(result.plan.filesToCreate[0].preview, /maxLength: 100/);
+});
+
+test('planApiFromSqlObject prefers workspace YAML for exact view mapping', async () => {
+  const root = path.resolve(process.cwd(), '..');
+  const bridge = {
+    async waitUntilReady() { return true; },
+    async execute() {
+      throw new Error('bridge should not be called when workspace YAML exists');
+    }
+  };
+
+  const result = await planApiFromSqlObject(root, bridge, {
+    sqlObjectType: 'view',
+    schema: 'dbo',
+    name: 'vw_ActiveUsersWithOrders'
+  }) as any;
+
+  assert.equal(result.plan.source, 'workspace');
+  assert.equal(result.plan.steps[0], 'Matched workspace definition for dbo.vw_ActiveUsersWithOrders.');
+  assert.deepEqual(result.typeMapping.map((entry: any) => [entry.sqlField, entry.sqlType, entry.ssdType]), [
+    ['UserId', 'int', 'int'],
+    ['UserName', 'nvarchar(100)', 'string'],
+    ['Email', 'nvarchar(100)', 'string'],
+    ['Age', 'int', 'int'],
+    ['Salary', 'decimal(10,2)', 'decimal'],
+    ['DepartmentName', 'nvarchar(100)', 'string'],
+    ['TotalOrders', 'int', 'int'],
+    ['TotalOrderAmount', 'decimal(10,2)', 'decimal'],
+    ['HireDate', 'datetime', 'DateTime'],
+    ['CreatedDate', 'datetime', 'DateTime']
+  ]);
 });
 
 test('planApiFromSqlObject warns for mutating stored procedures', async () => {

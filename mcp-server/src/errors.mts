@@ -6,6 +6,10 @@ export const ToolErrors = {
   bridgeNotReady: {
     error: 'BRIDGE_NOT_READY',
     message: 'Extension host not ready yet. Please try again in a moment.'
+  },
+  bridgeTimeout: {
+    error: 'BRIDGE_TIMEOUT',
+    message: 'Bridge request timed out before the extension host responded.'
   }
 } as const;
 
