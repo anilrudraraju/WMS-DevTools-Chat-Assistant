@@ -30,7 +30,34 @@ export async function buildAssistantContext(input: {
   return result;
 }
 
-async function callMcpTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+export interface McpToolDefinition {
+  name: string;
+  description: string;
+  inputSchema?: object;
+  confirmationRequired?: boolean;
+}
+
+export async function listMcpTools(): Promise<McpToolDefinition[]> {
+  const session = startMcpSession();
+  try {
+    await session.initialize();
+    return session.listTools();
+  } finally {
+    session.dispose();
+  }
+}
+
+export async function callMcpTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+  const session = startMcpSession();
+  try {
+    await session.initialize();
+    return session.callTool(name, args);
+  } finally {
+    session.dispose();
+  }
+}
+
+export function startMcpSession() {
   const workspaceRoot = getWorkspaceRoot();
   const serverPath = path.join(workspaceRoot, 'mcp-server', 'src', 'index.mts');
   console.log(`[WMS DevTools] Starting MCP server: ${serverPath}`);
@@ -44,28 +71,41 @@ async function callMcpTool(name: string, args: Record<string, unknown>): Promise
   }) as ChildProcessWithoutNullStreams;
 
   const client = new JsonRpcStdioClient(child);
+  let initialized = false;
 
-  try {
-    console.log('[WMS DevTools] MCP initialize request');
-    await client.request('initialize', {
-      protocolVersion: '2024-11-05',
-      capabilities: {},
-      clientInfo: { name: 'wms-devtools-chat-participant', version: '0.1.0' }
-    });
-    console.log('[WMS DevTools] MCP initialized');
-    client.notify('notifications/initialized', {});
-    console.log(`[WMS DevTools] MCP tool call request: ${name}`);
-    const response = await client.request('tools/call', {
-      name,
-      arguments: args
-    });
-    console.log(`[WMS DevTools] MCP tool call response: ${name}`);
-
-    return parseToolResponse(response);
-  } finally {
-    console.log('[WMS DevTools] Stopping MCP server');
-    child.kill();
-  }
+  return {
+    async initialize() {
+      if (initialized) return;
+      console.log('[WMS DevTools] MCP initialize request');
+      await client.request('initialize', {
+        protocolVersion: '2024-11-05',
+        capabilities: {},
+        clientInfo: { name: 'wms-devtools-chat-participant', version: '0.1.0' }
+      });
+      console.log('[WMS DevTools] MCP initialized');
+      client.notify('notifications/initialized', {});
+      initialized = true;
+    },
+    async listTools(): Promise<McpToolDefinition[]> {
+      console.log('[WMS DevTools] MCP tools/list request');
+      const response = await client.request('tools/list', {});
+      console.log('[WMS DevTools] MCP tools/list response');
+      return parseToolsListResponse(response);
+    },
+    async callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+      console.log(`[WMS DevTools] MCP tool call request: ${name}`);
+      const response = await client.request('tools/call', {
+        name,
+        arguments: args
+      });
+      console.log(`[WMS DevTools] MCP tool call response: ${name}`);
+      return parseToolResponse(response);
+    },
+    dispose() {
+      console.log('[WMS DevTools] Stopping MCP server');
+      child.kill();
+    }
+  };
 }
 
 function getWorkspaceRoot() {
@@ -86,6 +126,33 @@ function parseToolResponse(response: unknown) {
   }
 
   return JSON.parse(first.text);
+}
+
+function parseToolsListResponse(response: unknown): McpToolDefinition[] {
+  const tools = (response as { tools?: unknown }).tools;
+  if (!Array.isArray(tools)) {
+    throw new Error('MCP tools/list returned an invalid response.');
+  }
+
+  return tools.map((tool) => {
+    const record = tool as {
+      name?: unknown;
+      description?: unknown;
+      inputSchema?: unknown;
+      confirmationRequired?: unknown;
+    };
+    if (typeof record.name !== 'string' || typeof record.description !== 'string') {
+      throw new Error('MCP tools/list returned an invalid tool definition.');
+    }
+    return {
+      name: record.name,
+      description: record.description,
+      inputSchema: record.inputSchema && typeof record.inputSchema === 'object'
+        ? record.inputSchema as object
+        : undefined,
+      confirmationRequired: Boolean(record.confirmationRequired)
+    };
+  });
 }
 
 function isAssistantContext(value: unknown): value is { skill: string; systemPrompt: string } {

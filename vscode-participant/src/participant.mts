@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { buildAssistantContext, selectCopilotModel } from './mcpClient.mjs';
 import { loadSession, saveTurn, SESSION_HISTORY_LIMIT } from './sessionStore.mjs';
+import { runWmsAgentLoop } from './agentLoop.mjs';
 
 export function createWmsParticipantHandler(context: vscode.ExtensionContext): vscode.ChatRequestHandler {
   return async (request, _chatContext, stream, token) => {
@@ -40,32 +41,15 @@ export function createWmsParticipantHandler(context: vscode.ExtensionContext): v
       return;
     }
 
-    const messages = [
-      vscode.LanguageModelChatMessage.User([
-        assistantContext.systemPrompt,
-        '',
-        '[RESPONSE STYLE]',
-        '- Keep answers concise and practical.',
-        '- When answering documentation questions, prefer the exact SSD terms from the documentation.',
-        '- If the docs do not contain enough information, say that plainly.',
-        '',
-        `User: ${prompt}`
-      ].join('\n'))
-    ];
-
-    logStep(startedAt, 'sending request to Copilot');
-    const response = await model.sendRequest(messages, {}, token);
-    logStep(startedAt, 'Copilot request accepted, waiting for text');
-    let assistantText = '';
-    let sawFirstFragment = false;
-    for await (const fragment of response.text) {
-      if (!sawFirstFragment) {
-        sawFirstFragment = true;
-        logStep(startedAt, 'first Copilot text fragment received');
-      }
-      assistantText += fragment;
-      stream.markdown(fragment);
-    }
+    logStep(startedAt, 'starting Copilot MCP tool loop');
+    const assistantText = await runWmsAgentLoop({
+      model,
+      prompt,
+      systemPrompt: assistantContext.systemPrompt,
+      stream,
+      token,
+      log: (message) => logStep(startedAt, message)
+    });
     logStep(startedAt, `Copilot response complete: ${assistantText.length} chars`);
 
     await saveTurn(context, { role: 'user', content: prompt });
