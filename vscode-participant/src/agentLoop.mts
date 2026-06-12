@@ -222,15 +222,21 @@ export async function runWmsAgentLoop(input: {
               );
             }
           }
-          const planSteps = (result as any)?.plan?.steps;
-          if (Array.isArray(planSteps) && planSteps.length > 0) {
-            input.stream.markdown(`\nHere\'s what I worked through:\n`);
-            for (const step of planSteps) {
-              input.stream.markdown(`\n- ${step}`);
+          const shouldDeferPlanPreview =
+            toolCall.name === 'plan_api_from_sql_object'
+            && !isToolFailure(result)
+            && Boolean((result as any)?.plan);
+          if (!shouldDeferPlanPreview) {
+            const planSteps = (result as any)?.plan?.steps;
+            if (Array.isArray(planSteps) && planSteps.length > 0) {
+              input.stream.markdown(`\nHere\'s what I worked through:\n`);
+              for (const step of planSteps) {
+                input.stream.markdown(`\n- ${step}`);
+              }
+              input.stream.markdown(`\n`);
             }
-            input.stream.markdown(`\n`);
+            emitToolResultPreview(input, toolCall.name, result);
           }
-          emitToolResultPreview(input, toolCall.name, result);
         }
         toolResultParts.push(new vscode.LanguageModelToolResultPart(toolCall.callId, [
           new vscode.LanguageModelTextPart(JSON.stringify(result, null, 2))
@@ -267,27 +273,9 @@ export async function runWmsAgentLoop(input: {
         pendingApiWriteRequests.delete(objectKey);
         pendingApiWriteRequests.set(objectKey, request);
 
-        // Render the plan file previews via the LLM so the YAML content is shown.
         emitActivity(input, 'Rendering the API plan...');
-        const planResponse = await input.model.sendRequest([
-          ...messages,
-          vscode.LanguageModelChatMessage.User([
-            'Use the tool results above to show the API plan to the user.',
-            'Do not call any more tools.',
-            'For each file in the plan, show its path as a heading and render its full YAML content in a fenced ```yaml code block.',
-            'Show filesToCreate files first, then filesToUpdate files.',
-            'After showing all files, end with the line: "Would you like me to write these files to the workspace?"',
-            `User: ${input.prompt}`
-          ].join('\n'))
-        ], undefined, input.token);
-
-        let planText = '';
-        for await (const chunk of planResponse.stream) {
-          if (chunk instanceof vscode.LanguageModelTextPart) {
-            planText += chunk.value;
-            input.stream.markdown(chunk.value);
-          }
-        }
+        const planText = renderApiPlanResponse(successfulPlan.result);
+        input.stream.markdown(planText);
         return planText;
       }
 
@@ -447,11 +435,71 @@ function formatToolResultPreview(toolName: string, result: unknown) {
   return parts.join('\n');
 }
 
+function renderApiPlanResponse(result: unknown) {
+  const record = result && typeof result === 'object' ? result as Record<string, unknown> : {};
+  const plan = record.plan && typeof record.plan === 'object' ? record.plan as Record<string, unknown> : {};
+  const steps = Array.isArray(plan.steps) ? plan.steps : [];
+  const filesToCreate = Array.isArray(plan.filesToCreate) ? plan.filesToCreate : [];
+  const filesToUpdate = Array.isArray(plan.filesToUpdate) ? plan.filesToUpdate : [];
+  const warnings = Array.isArray(record.warnings) ? record.warnings : [];
+  const questions = Array.isArray(record.questions) ? record.questions : [];
+  const parts: string[] = [];
+
+  parts.push('Here is the API plan.');
+
+  const summary = [
+    typeof plan.apiName === 'string' ? `- API: ${plan.apiName}` : undefined,
+    typeof plan.route === 'string' ? `- Route: ${plan.route}` : undefined,
+    typeof plan.method === 'string' ? `- Method: ${plan.method}` : undefined,
+    typeof plan.sqlObject === 'string' ? `- SQL object: ${plan.sqlObject}` : undefined,
+    typeof plan.source === 'string' ? `- Source: ${plan.source}` : undefined
+  ].filter((line): line is string => Boolean(line));
+  if (summary.length > 0) {
+    parts.push('', '**Plan Summary**', ...summary);
+  }
+
+  if (steps.length > 0) {
+    parts.push('', '**Planned Work**', ...steps.map((step) => `- ${String(step)}`));
+  }
+
+  if (filesToCreate.length > 0) {
+    parts.push('', '**Files To Create**', ...filesToCreate.map((file) => formatPlannedFile(file)));
+  }
+
+  if (filesToUpdate.length > 0) {
+    parts.push('', '**Files To Update**', ...filesToUpdate.map((file) => formatPlannedFile(file)));
+  }
+
+  if (warnings.length > 0) {
+    parts.push('', '**Warnings**', ...warnings.map((warning) => `- ${String(warning)}`));
+  }
+
+  if (questions.length > 0) {
+    parts.push('', '**Questions**', ...questions.map((question) => `- ${String(question)}`));
+  }
+
+  parts.push('', 'Would you like me to write these files to the workspace?');
+  return parts.join('\n');
+}
+
+function formatPlannedFile(file: unknown) {
+  const record = file && typeof file === 'object' ? file as Record<string, unknown> : {};
+  const path = typeof record.path === 'string' ? record.path : 'file';
+  const preview = typeof record.preview === 'string' ? record.preview : '';
+  const change = typeof record.change === 'string' ? record.change : '';
+  const body = preview
+    ? `\`\`\`${codeFenceLanguage(path)}\n${preview}\n\`\`\``
+    : change
+      ? `- ${change}`
+      : '- No file preview was returned for this update.';
+  return `### ${escapeMarkdown(path)}\n${body}`;
+}
+
 function formatFilePreview(file: unknown) {
   const record = file && typeof file === 'object' ? file as Record<string, unknown> : {};
   const path = typeof record.path === 'string' ? record.path : 'file';
   const preview = typeof record.preview === 'string' ? record.preview : '';
-  return `### ${escapeMarkdown(path)}\n\`\`\`yaml\n${preview}\n\`\`\``;
+  return `### ${escapeMarkdown(path)}\n\`\`\`${codeFenceLanguage(path)}\n${preview}\n\`\`\``;
 }
 
 function formatFileUpdate(file: unknown) {
@@ -476,6 +524,12 @@ function formatNamedSummary(item: unknown, fields: string[]) {
 
 function escapeMarkdown(value: string) {
   return value.replace(/[*_`]/g, '\\$&');
+}
+
+function codeFenceLanguage(filePath: string) {
+  if (filePath.endsWith('.http')) return 'http';
+  if (filePath.endsWith('.yaml') || filePath.endsWith('.yml')) return 'yaml';
+  return 'text';
 }
 
 function toLanguageModelTools(tools: McpToolDefinition[]): vscode.LanguageModelChatTool[] {
