@@ -75,6 +75,16 @@ export async function runWmsAgentLoop(input: {
       if (pendingApiWriteRequests.size === 0) {
         pendingApiWriteRequests.clear();
       }
+      if (!isToolFailure(result)) {
+        pendingServiceStart = true;
+        input.stream.markdown(
+          '\n\n---\n**Files written successfully.**\n\n' +
+          'Would you like me to start the API service now? ' +
+          'This will validate, generate, build and run the service, ' +
+          'then open Swagger in your browser.\n\n' +
+          'Reply **yes** to start.'
+        );
+      }
       return text;
     }
 
