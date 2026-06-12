@@ -300,6 +300,8 @@ function formatToolResultPreview(toolName: string, result: unknown) {
   const record = result && typeof result === 'object' ? result as Record<string, unknown> : undefined;
   const plan = record && typeof record.plan === 'object' ? record.plan as Record<string, unknown> : undefined;
   const files = Array.isArray((record?.files)) ? record?.files as unknown[] : [];
+  const filesToCreate = Array.isArray((plan?.filesToCreate)) ? plan?.filesToCreate as unknown[] : [];
+  const filesToUpdate = Array.isArray((plan?.filesToUpdate)) ? plan?.filesToUpdate as unknown[] : [];
   const tables = Array.isArray((record?.tables)) ? record?.tables as unknown[] : [];
   const procedures = Array.isArray((record?.procedures)) ? record?.procedures as unknown[] : [];
   const storedProcedures = Array.isArray((record?.storedProcedures)) ? record?.storedProcedures as unknown[] : [];
@@ -370,6 +372,19 @@ function formatToolResultPreview(toolName: string, result: unknown) {
     if (typeof plan.source === 'string') parts.push(`- Source: ${plan.source}`);
   }
 
+  const filePreviews = filesToCreate.length > 0
+    ? filesToCreate
+    : files;
+  if (filePreviews.length > 0) {
+    parts.push(`**${escapeMarkdown(toolName)} file previews**`);
+    parts.push(...filePreviews.map((file) => formatFilePreview(file)));
+  }
+
+  if (filesToUpdate.length > 0) {
+    parts.push(`**${escapeMarkdown(toolName)} file updates**`);
+    parts.push(...filesToUpdate.map((file) => formatFileUpdate(file)));
+  }
+
   if (typeMapping.length > 0) {
     parts.push(`**${escapeMarkdown(toolName)} type mapping**`);
     parts.push(...typeMapping.slice(0, 8).map((entry) => formatNamedSummary(entry, ['sqlField', 'sqlParam', 'sqlType', 'ssdType', 'nullable', 'source'])));
@@ -386,6 +401,20 @@ function formatToolResultPreview(toolName: string, result: unknown) {
   }
 
   return parts.join('\n');
+}
+
+function formatFilePreview(file: unknown) {
+  const record = file && typeof file === 'object' ? file as Record<string, unknown> : {};
+  const path = typeof record.path === 'string' ? record.path : 'file';
+  const preview = typeof record.preview === 'string' ? record.preview : '';
+  return `### ${escapeMarkdown(path)}\n\`\`\`yaml\n${preview}\n\`\`\``;
+}
+
+function formatFileUpdate(file: unknown) {
+  const record = file && typeof file === 'object' ? file as Record<string, unknown> : {};
+  const path = typeof record.path === 'string' ? record.path : 'file';
+  const change = typeof record.change === 'string' ? record.change : '';
+  return `### ${escapeMarkdown(path)}\n${change ? `- ${change}` : '- Update required.'}`;
 }
 
 function formatNamedSummary(item: unknown, fields: string[]) {
