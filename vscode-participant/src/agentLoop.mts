@@ -3,6 +3,12 @@ import { type McpToolDefinition, startMcpSession } from './mcpClient.mjs';
 
 const MAX_TOOL_ROUNDS = 6;
 
+// ---------------------------------------------------------------------------
+// Conversation state machine
+// ---------------------------------------------------------------------------
+// All mutable cross-turn state lives here — nowhere else in this file.
+// Each turn reads the current phase, acts on it, and transitions explicitly.
+
 interface PendingApiWriteRequest {
   sqlObjectType: string;
   schema: string;
@@ -12,8 +18,46 @@ interface PendingApiWriteRequest {
   method?: string;
 }
 
-const pendingApiWriteRequests = new Map<string, PendingApiWriteRequest>();
-let pendingServiceStart = false;
+type ConversationState =
+  | { phase: 'idle' }
+  | { phase: 'awaitingFileWriteConfirmation'; request: PendingApiWriteRequest }
+  | { phase: 'awaitingServiceStartConfirmation'; apiName: string }
+  | { phase: 'serviceStarting' };
+
+let conversationState: ConversationState = { phase: 'idle' };
+
+function transitionTo(next: ConversationState, log: (m: string) => void) {
+  log(`state: ${conversationState.phase} → ${next.phase}`);
+  conversationState = next;
+}
+
+// ---------------------------------------------------------------------------
+// Intent detection
+// ---------------------------------------------------------------------------
+
+function isConfirmation(prompt: string): boolean {
+  const lower = prompt.trim().toLowerCase();
+  return [
+    'yes', 'y', 'yes please', 'go ahead', 'do it',
+    'start it', 'run it', 'start', 'run', 'ok', 'okay',
+    'sure', 'yep', 'yup', 'absolutely', 'please do'
+  ].some((phrase) => lower === phrase || lower.startsWith(phrase + ' '));
+}
+
+function isNegation(prompt: string): boolean {
+  const lower = prompt.trim().toLowerCase();
+  return /^(no|nope|nah|cancel|skip|not now|don't|dont)\b/.test(lower);
+}
+
+/** Matches explicit requests to start/run the API service or open Swagger. */
+function isDirectServiceStartRequest(prompt: string): boolean {
+  return /\b(start|run|launch|open|show)\b.{0,40}\b(api service|service|swagger|swaggerui)\b/i.test(prompt)
+    || /\b(swagger|api service)\b.{0,20}\b(start|run|launch|open|show)\b/i.test(prompt);
+}
+
+// ---------------------------------------------------------------------------
+// Main agent loop
+// ---------------------------------------------------------------------------
 
 export async function runWmsAgentLoop(input: {
   model: vscode.LanguageModelChat;
@@ -23,94 +67,171 @@ export async function runWmsAgentLoop(input: {
   token: vscode.CancellationToken;
   log: (message: string) => void;
 }): Promise<string> {
-  const session = startMcpSession();
-  try {
-    if (pendingServiceStart && isConfirmation(input.prompt)) {
-      pendingServiceStart = false;
-      emitActivity(input, 'Starting the API service...');
-      try {
-        await vscode.commands.executeCommand('sqlservicedesigner.runService');
-        input.stream.markdown(
-          '\n⏳ **API service is starting.**\n\n' +
-          'SQL Service Designer is validating your YAML files, generating C# code, ' +
-          'building and running the service.\n\n' +
-          'Waiting for Swagger to become available…'
-        );
 
-        const CANDIDATE_PORTS = [5000, 5001, 8080];
-        emitActivity(input, 'Waiting for Swagger UI to be ready...');
-        const swaggerPort = await detectSwaggerPort(CANDIDATE_PORTS, 30_000);
+  // ── Phase: awaitingServiceStartConfirmation ────────────────────────────────
+  if (conversationState.phase === 'awaitingServiceStartConfirmation') {
+    const { apiName } = conversationState;
 
-        if (swaggerPort !== undefined) {
-          const swaggerUrl = `http://localhost:${swaggerPort}/swagger`;
-          input.stream.markdown(
-            `\n✅ **API service is running on port ${swaggerPort}.**\n\n` +
-            `Opening Swagger UI at [${swaggerUrl}](${swaggerUrl})…`
-          );
-          await vscode.commands.executeCommand(
-            'simpleBrowser.show',
-            vscode.Uri.parse(swaggerUrl)
-          );
-        } else {
-          input.stream.markdown(
-            '\n⚠️ **Service started but Swagger did not respond within 30 seconds.**\n\n' +
-            'The build may still be running. Once it finishes, open Swagger manually:\n\n' +
-            '`Ctrl+Shift+P` → **Simple Browser: Show** → enter `http://localhost:5000/swagger`\n\n' +
-            'Or check the **SQL Service Designer** Output channel for the actual port.'
-          );
-        }
-      } catch (error) {
-        input.stream.markdown(
-          '\n❌ **Could not start the API service.**\n\n' +
-          `Error: ${error instanceof Error ? error.message : String(error)}\n\n` +
-          'You can start it manually: `Ctrl+Shift+P` → **Run API Service**.'
-        );
-      }
+    if (isConfirmation(input.prompt)) {
+      transitionTo({ phase: 'serviceStarting' }, input.log);
+      return runApiService(input);
+    }
+
+    if (isNegation(input.prompt)) {
+      transitionTo({ phase: 'idle' }, input.log);
+      input.stream.markdown(
+        'No problem — the files are written whenever you\'re ready.\n\n' +
+        'You can start the service manually: `Ctrl+Shift+P` → **Run API Service**.'
+      );
       return '';
     }
 
-    emitActivity(input, 'I’m connecting to the MCP server.');
+    // User said something else — re-prompt rather than falling through to Copilot.
+    input.stream.markdown(
+      `The API files for **${apiName}** are written and ready.\n\n` +
+      'Would you like me to start the API service and open Swagger? Reply **yes** or **no**.'
+    );
+    return '';
+  }
+
+  // ── Phase: awaitingFileWriteConfirmation ───────────────────────────────────
+  if (conversationState.phase === 'awaitingFileWriteConfirmation') {
+    const { request } = conversationState;
+
+    if (isConfirmation(input.prompt)) {
+      transitionTo({ phase: 'idle' }, input.log);
+      return writeApiFiles(input, request);
+    }
+
+    if (isNegation(input.prompt)) {
+      transitionTo({ phase: 'idle' }, input.log);
+      input.stream.markdown('Okay — no files written. Let me know when you\'re ready.');
+      return '';
+    }
+
+    // Re-prompt.
+    input.stream.markdown(
+      `Ready to write the API files for **${request.schema}.${request.name}**.\n\n` +
+      'Would you like me to write these files to the workspace? Reply **yes** or **no**.'
+    );
+    return '';
+  }
+
+  // ── Direct service-start request (phase: idle) ────────────────────────────
+  if (isDirectServiceStartRequest(input.prompt)) {
+    transitionTo({ phase: 'serviceStarting' }, input.log);
+    return runApiService(input);
+  }
+
+  // ── Normal Copilot + MCP tool loop ────────────────────────────────────────
+  return runToolLoop(input);
+}
+
+// ---------------------------------------------------------------------------
+// Write API files
+// ---------------------------------------------------------------------------
+
+async function writeApiFiles(
+  input: Parameters<typeof runWmsAgentLoop>[0],
+  request: PendingApiWriteRequest
+): Promise<string> {
+  const session = startMcpSession();
+  try {
+    emitActivity(input, `Writing the files you confirmed for ${request.schema}.${request.name}.`);
+    const result = await safeCallTool(() =>
+      session.callTool('create_api_from_sql_object', { ...request, confirmed: true })
+    );
+
+    const failed = isToolFailure(result);
+    emitActivity(input, buildToolStatusMessage('create_api_from_sql_object', request.name, asRecord(request), result, failed));
+    emitToolResultPreview(input, 'create_api_from_sql_object', result);
+
+    if (failed) {
+      transitionTo({ phase: 'idle' }, input.log);
+      input.stream.markdown('I could not write the files.');
+      return 'I could not write the files.';
+    }
+
+    const text = `Done — API files written for **${request.schema}.${request.name}**.`;
+    input.stream.markdown(text);
+
+    transitionTo({ phase: 'awaitingServiceStartConfirmation', apiName: request.apiName ?? request.name }, input.log);
+    input.stream.markdown(
+      '\n\n---\n**Files written successfully.**\n\n' +
+      'Would you like me to start the API service now? ' +
+      'This will validate, generate, build and run the service, ' +
+      'then open Swagger in VS Code.\n\n' +
+      'Reply **yes** or **no**.'
+    );
+    return text;
+  } finally {
+    session.dispose();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Run API service + poll for Swagger
+// ---------------------------------------------------------------------------
+
+async function runApiService(input: Parameters<typeof runWmsAgentLoop>[0]): Promise<string> {
+  emitActivity(input, 'Starting the API service...');
+  try {
+    await vscode.commands.executeCommand('sqlservicedesigner.runService');
+    input.stream.markdown(
+      '\n⏳ **API service is starting.**\n\n' +
+      'SQL Service Designer is validating your YAML files, generating C# code, ' +
+      'building and running the service.\n\n' +
+      'Waiting for Swagger to become available…'
+    );
+
+    emitActivity(input, 'Waiting for Swagger UI to be ready...');
+    const CANDIDATE_PORTS = [5000, 5001, 8080];
+    const swaggerPort = await detectSwaggerPort(CANDIDATE_PORTS, 30_000);
+
+    transitionTo({ phase: 'idle' }, input.log);
+
+    if (swaggerPort !== undefined) {
+      const swaggerUrl = `http://localhost:${swaggerPort}/swagger`;
+      input.stream.markdown(
+        `\n✅ **API service is running on port ${swaggerPort}.**\n\n` +
+        `Opening Swagger UI at [${swaggerUrl}](${swaggerUrl})…`
+      );
+      await vscode.commands.executeCommand('simpleBrowser.show', vscode.Uri.parse(swaggerUrl));
+      return '';
+    }
+
+    input.stream.markdown(
+      '\n⚠️ **Service started but Swagger did not respond within 30 seconds.**\n\n' +
+      'The build may still be running. Once it finishes, open Swagger manually:\n\n' +
+      '`Ctrl+Shift+P` → **Simple Browser: Show** → `http://localhost:5000/swagger`\n\n' +
+      'Or check the **SQL Service Designer** Output channel for the actual port.'
+    );
+    return '';
+  } catch (error) {
+    transitionTo({ phase: 'idle' }, input.log);
+    input.stream.markdown(
+      '\n❌ **Could not start the API service.**\n\n' +
+      `Error: ${error instanceof Error ? error.message : String(error)}\n\n` +
+      'You can start it manually: `Ctrl+Shift+P` → **Run API Service**.'
+    );
+    return '';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Copilot + MCP tool loop
+// ---------------------------------------------------------------------------
+
+async function runToolLoop(input: Parameters<typeof runWmsAgentLoop>[0]): Promise<string> {
+  const session = startMcpSession();
+  try {
+    emitActivity(input, 'I\'m connecting to the MCP server.');
     await session.initialize();
-    emitActivity(input, 'I’ve got the server, and I’m loading the available tools.');
+    emitActivity(input, 'I\'ve got the server, and I\'m loading the available tools.');
     const mcpTools = await session.listTools();
     const lmTools = toLanguageModelTools(mcpTools);
     const failedToolSignatures = new Map<string, unknown>();
     const disabledToolNames = new Set<string>();
-    const promptIsConfirmation = isAffirmativeWritePrompt(input.prompt);
-    const pendingEntries = [...pendingApiWriteRequests.entries()];
-    if (promptIsConfirmation && pendingEntries.length > 0) {
-      const [objectKey, pendingApiWriteRequest] = pendingEntries.at(-1)!;
-      if (pendingEntries.length > 1) {
-        input.log('Multiple pending plans: ' + [...pendingApiWriteRequests.keys()].join(', ') + ' — writing most recent');
-      }
-
-      emitActivity(input, `Writing the files you confirmed for ${pendingApiWriteRequest.schema}.${pendingApiWriteRequest.name}.`);
-      const result = await safeCallTool(async () => session.callTool('create_api_from_sql_object', {
-        ...pendingApiWriteRequest,
-        confirmed: true
-      }));
-      emitActivity(input, buildToolStatusMessage('create_api_from_sql_object', pendingApiWriteRequest.name, asRecord(pendingApiWriteRequest), result, isToolFailure(result)));
-      emitToolResultPreview(input, 'create_api_from_sql_object', result);
-      const text = isToolFailure(result)
-        ? 'I could not write the files.'
-        : `Done - API files written for ${pendingApiWriteRequest.schema}.${pendingApiWriteRequest.name}.`;
-      input.stream.markdown(text);
-      pendingApiWriteRequests.delete(objectKey);
-      if (pendingApiWriteRequests.size === 0) {
-        pendingApiWriteRequests.clear();
-      }
-      if (!isToolFailure(result)) {
-        pendingServiceStart = true;
-        input.stream.markdown(
-          '\n\n---\n**Files written successfully.**\n\n' +
-          'Would you like me to start the API service now? ' +
-          'This will validate, generate, build and run the service, ' +
-          'then open Swagger in your browser.\n\n' +
-          'Reply **yes** to start.'
-        );
-      }
-      return text;
-    }
 
     const messages: vscode.LanguageModelChatMessage[] = [
       vscode.LanguageModelChatMessage.User([
@@ -172,56 +293,46 @@ export async function runWmsAgentLoop(input: {
 
       const toolResults: Array<{ name: string; input: Record<string, unknown>; result: unknown }> = [];
       const toolResultParts: vscode.LanguageModelToolResultPart[] = [];
+
       for (const toolCall of toolCalls) {
         const toolInput = asRecord(toolCall.input);
         const toolSignature = `${toolCall.name}:${stableStringify(toolInput)}`;
         const objectName = toolInput.name;
         const repeatedFailureResult = failedToolSignatures.get(toolSignature);
+
         const preMessage =
           toolCall.name === 'plan_api_from_sql_object'
             ? `Let me put together an API plan for ${objectName ?? 'that SQL object'}.`
             : toolCall.name === 'list_tables_and_views'
-              ? "Let me look up the tables and views - I'll ask the bridge for the live schema."
+              ? 'Let me look up the tables and views - I\'ll ask the bridge for the live schema.'
               : toolCall.name === 'list_stored_procedures'
                 ? 'Let me pull the stored procedures from the live database.'
                 : toolCall.name === 'read_workspace_files'
-                  ? "First, let me check what's already in your workspace."
+                  ? 'First, let me check what\'s already in your workspace.'
                   : toolCall.name === 'write_workspace_files'
-                    ? "Now I'll write those files into your workspace."
+                    ? 'Now I\'ll write those files into your workspace.'
                     : toolCall.name === 'create_api_from_sql_object'
                       ? `Writing API files for ${objectName ?? 'that SQL object'} to the workspace...`
                       : toolCall.name === 'write_yaml_file'
                         ? `Writing ${(toolInput as any)?.path ?? 'file'} to the workspace...`
                         : `Let me call ${toolCall.name} to gather what I need.`;
+
         let result: unknown;
         if (repeatedFailureResult) {
           result = repeatedFailureResult;
-          emitActivity(input, `I already tried ${toolCall.name} with the same input, so I’m not repeating that failure.`);
+          emitActivity(input, `I already tried ${toolCall.name} with the same input, so I'm not repeating that failure.`);
         } else {
           emitActivity(input, preMessage);
           input.log(`calling MCP tool: ${toolCall.name}`);
-          result = await safeCallTool(async () => session.callTool(toolCall.name, toolInput));
+          result = await safeCallTool(() => session.callTool(toolCall.name, toolInput));
+
           if (isToolFailure(result)) {
             failedToolSignatures.set(toolSignature, result);
             disabledToolNames.add(toolCall.name);
           }
+
           emitActivity(input, buildToolStatusMessage(toolCall.name, objectName, toolInput, result, isToolFailure(result)));
-          if (toolCall.name === 'create_api_from_sql_object') {
-            const writeSucceeded =
-              Boolean((result as any)?.ok === true)
-              || (Array.isArray((result as any)?.writtenFiles) && (result as any).writtenFiles.length > 0)
-              || Boolean((result as any)?.plan != null);
-            if (writeSucceeded) {
-              pendingServiceStart = true;
-              input.stream.markdown(
-                '\n\n---\n**Files written successfully.**\n\n' +
-                'Would you like me to start the API service now? ' +
-                'This will validate, generate, build and run the service, ' +
-                'then open Swagger in your browser.\n\n' +
-                'Reply **yes** to start.'
-              );
-            }
-          }
+
           const shouldDeferPlanPreview =
             toolCall.name === 'plan_api_from_sql_object'
             && !isToolFailure(result)
@@ -229,15 +340,17 @@ export async function runWmsAgentLoop(input: {
           if (!shouldDeferPlanPreview) {
             const planSteps = (result as any)?.plan?.steps;
             if (Array.isArray(planSteps) && planSteps.length > 0) {
-              input.stream.markdown(`\nHere\'s what I worked through:\n`);
+              input.stream.markdown('\nHere\'s what I worked through:\n');
               for (const step of planSteps) {
                 input.stream.markdown(`\n- ${step}`);
               }
-              input.stream.markdown(`\n`);
+              input.stream.markdown('\n');
             }
+
             emitToolResultPreview(input, toolCall.name, result);
           }
         }
+
         toolResultParts.push(new vscode.LanguageModelToolResultPart(toolCall.callId, [
           new vscode.LanguageModelTextPart(JSON.stringify(result, null, 2))
         ]));
@@ -245,13 +358,13 @@ export async function runWmsAgentLoop(input: {
       }
 
       messages.push(vscode.LanguageModelChatMessage.User(toolResultParts));
-      const needsMoreTools = toolResults.some((entry) => isLikelyIncompleteToolResult(entry.result));
 
-      if (needsMoreTools) {
+      if (toolResults.some((entry) => isLikelyIncompleteToolResult(entry.result))) {
         emitActivity(input, 'I still need a little more context, so I am taking another pass.');
         continue;
       }
 
+      // Successful plan → transition to awaitingFileWriteConfirmation.
       const successfulPlan = toolResults.find((entry) =>
         entry.name === 'plan_api_from_sql_object'
         && !isToolFailure(entry.result)
@@ -261,7 +374,6 @@ export async function runWmsAgentLoop(input: {
         const plan = (successfulPlan.result as any).plan as Record<string, unknown>;
         const schema = String((successfulPlan.input as any)?.schema ?? 'dbo');
         const name = String((successfulPlan.input as any)?.name ?? '');
-        const objectKey = `${schema}.${name}`;
         const request: PendingApiWriteRequest = {
           sqlObjectType: String((successfulPlan.input as any)?.sqlObjectType ?? ''),
           schema,
@@ -270,10 +382,7 @@ export async function runWmsAgentLoop(input: {
           route: typeof plan.route === 'string' ? plan.route : undefined,
           method: typeof plan.method === 'string' ? plan.method : undefined
         };
-        pendingApiWriteRequests.delete(objectKey);
-        pendingApiWriteRequests.set(objectKey, request);
-
-        emitActivity(input, 'Rendering the API plan...');
+        transitionTo({ phase: 'awaitingFileWriteConfirmation', request }, input.log);
         const planText = renderApiPlanResponse(successfulPlan.result);
         input.stream.markdown(planText);
         return planText;
@@ -309,6 +418,59 @@ export async function runWmsAgentLoop(input: {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Swagger readiness polling
+// ---------------------------------------------------------------------------
+
+async function waitForSwagger(port: number, timeoutMs = 30_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  const url = `http://localhost:${port}/swagger/index.html`;
+  while (Date.now() < deadline) {
+    try {
+      const resp = await fetch(url, { signal: AbortSignal.timeout(2000) });
+      if (resp.ok) return true;
+    } catch {
+      // not ready yet — keep polling
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 1500));
+  }
+  return false;
+}
+
+/**
+ * Races all candidate ports simultaneously.
+ * Returns the first port whose /swagger/index.html responds 200,
+ * or undefined if none respond within perPortMs.
+ */
+async function detectSwaggerPort(
+  candidates: number[],
+  perPortMs = 30_000
+): Promise<number | undefined> {
+  const races = candidates.map(async (port) => {
+    const ready = await waitForSwagger(port, perPortMs);
+    return ready ? port : undefined;
+  });
+  return new Promise<number | undefined>((resolve) => {
+    let settled = 0;
+    for (const race of races) {
+      race.then((port) => {
+        if (port !== undefined) {
+          resolve(port);
+        } else {
+          settled += 1;
+          if (settled === candidates.length) {
+            resolve(undefined);
+          }
+        }
+      });
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Stream helpers
+// ---------------------------------------------------------------------------
+
 function emitActivity(input: {
   stream: vscode.ChatResponseStream;
   log: (message: string) => void;
@@ -331,18 +493,18 @@ function emitToolResultPreview(input: {
 function formatToolResultPreview(toolName: string, result: unknown) {
   const record = result && typeof result === 'object' ? result as Record<string, unknown> : undefined;
   const plan = record && typeof record.plan === 'object' ? record.plan as Record<string, unknown> : undefined;
-  const files = Array.isArray((record?.files)) ? record?.files as unknown[] : [];
-  const filesToCreate = Array.isArray((plan?.filesToCreate)) ? plan?.filesToCreate as unknown[] : [];
-  const filesToUpdate = Array.isArray((plan?.filesToUpdate)) ? plan?.filesToUpdate as unknown[] : [];
-  const tables = Array.isArray((record?.tables)) ? record?.tables as unknown[] : [];
-  const procedures = Array.isArray((record?.procedures)) ? record?.procedures as unknown[] : [];
-  const storedProcedures = Array.isArray((record?.storedProcedures)) ? record?.storedProcedures as unknown[] : [];
-  const tableNames = Array.isArray((record?.tableNames)) ? record?.tableNames as unknown[] : [];
-  const viewNames = Array.isArray((record?.views)) ? record?.views as unknown[] : [];
-  const typeMapping = Array.isArray(plan?.typeMapping) ? plan?.typeMapping as unknown[] : [];
-  const steps = Array.isArray(plan?.steps) ? plan?.steps as unknown[] : [];
-  const warnings = Array.isArray(record?.warnings) ? record?.warnings as unknown[] : [];
-  const questions = Array.isArray(record?.questions) ? record?.questions as unknown[] : [];
+  const files = Array.isArray(record?.files) ? record!.files as unknown[] : [];
+  const filesToCreate = Array.isArray(plan?.filesToCreate) ? plan!.filesToCreate as unknown[] : [];
+  const filesToUpdate = Array.isArray(plan?.filesToUpdate) ? plan!.filesToUpdate as unknown[] : [];
+  const tables = Array.isArray(record?.tables) ? record!.tables as unknown[] : [];
+  const procedures = Array.isArray(record?.procedures) ? record!.procedures as unknown[] : [];
+  const storedProcedures = Array.isArray(record?.storedProcedures) ? record!.storedProcedures as unknown[] : [];
+  const tableNames = Array.isArray(record?.tableNames) ? record!.tableNames as unknown[] : [];
+  const viewNames = Array.isArray(record?.views) ? record!.views as unknown[] : [];
+  const typeMapping = Array.isArray(plan?.typeMapping) ? plan!.typeMapping as unknown[] : [];
+  const steps = Array.isArray(plan?.steps) ? plan!.steps as unknown[] : [];
+  const warnings = Array.isArray(record?.warnings) ? record!.warnings as unknown[] : [];
+  const questions = Array.isArray(record?.questions) ? record!.questions as unknown[] : [];
   const parts: string[] = [];
 
   if (record?.error) {
@@ -360,19 +522,19 @@ function formatToolResultPreview(toolName: string, result: unknown) {
   if (tables.length > 0) {
     parts.push(`**${escapeMarkdown(toolName)} result**`);
     parts.push(`- Found ${tables.length} table/view definition(s).`);
-    parts.push(...tables.slice(0, 5).map((table) => formatNamedSummary(table, ['schema', 'name', 'type', 'columns'])));
+    parts.push(...tables.slice(0, 5).map((t) => formatNamedSummary(t, ['schema', 'name', 'type', 'columns'])));
   }
 
   if (procedures.length > 0) {
     parts.push(`**${escapeMarkdown(toolName)} result**`);
     parts.push(`- Found ${procedures.length} stored procedure(s).`);
-    parts.push(...procedures.slice(0, 5).map((procedure) => formatNamedSummary(procedure, ['schema', 'name', 'parameters'])));
+    parts.push(...procedures.slice(0, 5).map((p) => formatNamedSummary(p, ['schema', 'name', 'parameters'])));
   }
 
   if (files.length > 0) {
     parts.push(`**${escapeMarkdown(toolName)} result**`);
     parts.push(`- Found ${files.length} workspace file summary item(s).`);
-    parts.push(...files.slice(0, 5).map((file) => formatNamedSummary(file, ['path', 'kind', 'name', 'route', 'model', 'target', 'storedProcedure'])));
+    parts.push(...files.slice(0, 5).map((f) => formatNamedSummary(f, ['path', 'kind', 'name', 'route', 'model', 'target', 'storedProcedure'])));
   }
 
   if (storedProcedures.length > 0 || tableNames.length > 0 || viewNames.length > 0) {
@@ -387,9 +549,9 @@ function formatToolResultPreview(toolName: string, result: unknown) {
     parts.push(`- Selected skill: ${record.skill}`);
   }
 
-  if (typeof record?.changelogCount === 'number' || tableNames.length > 0 || viewNames.length > 0) {
+  if (typeof record?.changelogCount === 'number') {
     parts.push(`**${escapeMarkdown(toolName)} result**`);
-    if (typeof record?.changelogCount === 'number') parts.push(`- Changelog files: ${record.changelogCount}`);
+    parts.push(`- Changelog files: ${record.changelogCount}`);
     if (storedProcedures.length > 0) parts.push(`- Stored procedures: ${storedProcedures.length}`);
     if (tableNames.length > 0) parts.push(`- Tables: ${tableNames.length}`);
     if (viewNames.length > 0) parts.push(`- Views: ${viewNames.length}`);
@@ -404,9 +566,7 @@ function formatToolResultPreview(toolName: string, result: unknown) {
     if (typeof plan.source === 'string') parts.push(`- Source: ${plan.source}`);
   }
 
-  const filePreviews = filesToCreate.length > 0
-    ? filesToCreate
-    : files;
+  const filePreviews = filesToCreate.length > 0 ? filesToCreate : files;
   if (filePreviews.length > 0) {
     parts.push(`**${escapeMarkdown(toolName)} file previews**`);
     parts.push(...filePreviews.map((file) => formatFilePreview(file)));
@@ -424,12 +584,12 @@ function formatToolResultPreview(toolName: string, result: unknown) {
 
   if (warnings.length > 0) {
     parts.push('**Warnings**');
-    parts.push(...warnings.map((warning) => `- ${String(warning)}`));
+    parts.push(...warnings.map((w) => `- ${String(w)}`));
   }
 
   if (questions.length > 0) {
     parts.push('**Questions**');
-    parts.push(...questions.map((question) => `- ${String(question)}`));
+    parts.push(...questions.map((q) => `- ${String(q)}`));
   }
 
   return parts.join('\n');
@@ -532,6 +692,10 @@ function codeFenceLanguage(filePath: string) {
   return 'text';
 }
 
+// ---------------------------------------------------------------------------
+// LM / MCP helpers
+// ---------------------------------------------------------------------------
+
 function toLanguageModelTools(tools: McpToolDefinition[]): vscode.LanguageModelChatTool[] {
   return tools.map((tool) => ({
     name: tool.name,
@@ -557,24 +721,23 @@ function buildToolStatusMessage(
   const record = result && typeof result === 'object' ? result as Record<string, unknown> : {};
   if (failed) {
     const detail = typeof record.message === 'string' ? ` ${record.message}` : '';
-    return `That call didn’t complete.${detail ? detail : ' I’ll keep going with the context I have.'}`;
+    return `That call didn't complete.${detail || ' I\'ll keep going with the context I have.'}`;
   }
-
   return toolName === 'plan_api_from_sql_object'
-    ? `Good - I’ve got a plan ready for ${objectName ?? 'that SQL object'}.`
+    ? `Good - I've got a plan ready for ${objectName ?? 'that SQL object'}.`
     : toolName === 'list_tables_and_views'
       ? `Got it - I found ${(record.tables as unknown[] | undefined)?.length ?? 0} table(s) and view(s).`
       : toolName === 'list_stored_procedures'
-                ? `Got it - I found ${(record.procedures as unknown[] | undefined)?.length ?? 0} stored procedure(s).`
-                : toolName === 'read_workspace_files'
-                  ? `Okay, I’ve read ${(record.files as unknown[] | undefined)?.length ?? 0} existing file(s) in the workspace.`
-                  : toolName === 'write_workspace_files'
-                    ? 'Done - the files are written.'
-                    : toolName === 'create_api_from_sql_object'
-                      ? `Done — API files written for ${objectName ?? 'that SQL object'}.`
-                      : toolName === 'write_yaml_file'
-                        ? `Done — ${(toolInput as any)?.path ?? 'file'} written.`
-                        : `Okay, ${toolName} came back with what I needed.`;
+        ? `Got it - I found ${(record.procedures as unknown[] | undefined)?.length ?? 0} stored procedure(s).`
+        : toolName === 'read_workspace_files'
+          ? `Okay, I've read ${(record.files as unknown[] | undefined)?.length ?? 0} existing file(s) in the workspace.`
+          : toolName === 'write_workspace_files'
+            ? 'Done - the files are written.'
+            : toolName === 'create_api_from_sql_object'
+              ? `Done — API files written for ${objectName ?? 'that SQL object'}.`
+              : toolName === 'write_yaml_file'
+                ? `Done — ${(toolInput as any)?.path ?? 'file'} written.`
+                : `Okay, ${toolName} came back with what I needed.`;
 }
 
 function isToolFailure(result: unknown) {
@@ -583,27 +746,14 @@ function isToolFailure(result: unknown) {
 
 function stableStringify(value: unknown): string {
   if (Array.isArray(value)) {
-    return `[${value.map((entry) => stableStringify(entry)).join(',')}]`;
+    return `[${value.map((e) => stableStringify(e)).join(',')}]`;
   }
   if (value && typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>).sort(([left], [right]) => left.localeCompare(right));
-    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${stableStringify(entry)}`).join(',')}}`;
+    const entries = Object.entries(value as Record<string, unknown>)
+      .sort(([a], [b]) => a.localeCompare(b));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(',')}}`;
   }
   return JSON.stringify(value) ?? 'undefined';
-}
-
-function isAffirmativeWritePrompt(prompt: string) {
-  const normalized = prompt.trim().toLowerCase();
-  return /^(y|yes|yeah|yep|sure|ok|okay|go ahead|please do|do it|write them|please write|confirm)\b/.test(normalized);
-}
-
-function isConfirmation(prompt: string): boolean {
-  const lower = prompt.trim().toLowerCase();
-  return [
-    'yes', 'y', 'yes please', 'go ahead', 'do it',
-    'start it', 'run it', 'start', 'run', 'ok', 'okay',
-    'sure', 'yep', 'yup', 'absolutely', 'please do'
-  ].some((phrase) => lower === phrase || lower.startsWith(phrase + ' '));
 }
 
 function isLikelyIncompleteToolResult(result: unknown): boolean {
@@ -612,53 +762,10 @@ function isLikelyIncompleteToolResult(result: unknown): boolean {
   if (typeof record.error === 'string') return true;
   if (record.complete === false) return true;
   if (record.ok === false) return true;
-  const missing = record.missing;
-  if (Array.isArray(missing) && missing.length > 0) return true;
-  const questions = record.questions;
-  if (Array.isArray(questions) && questions.length > 0) return true;
-  const needsMoreInfo = record.needsMoreInfo;
-  if (Array.isArray(needsMoreInfo) && needsMoreInfo.length > 0) return true;
+  if (Array.isArray(record.missing) && record.missing.length > 0) return true;
+  if (Array.isArray(record.questions) && record.questions.length > 0) return true;
+  if (Array.isArray(record.needsMoreInfo) && record.needsMoreInfo.length > 0) return true;
   return false;
-}
-
-async function waitForSwagger(port: number, timeoutMs = 30_000): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  const url = `http://localhost:${port}/swagger/index.html`;
-  while (Date.now() < deadline) {
-    try {
-      const resp = await fetch(url, { signal: AbortSignal.timeout(2000) });
-      if (resp.ok) return true;
-    } catch {
-      // service not ready yet — keep polling
-    }
-    await new Promise<void>((resolve) => setTimeout(resolve, 1500));
-  }
-  return false;
-}
-
-async function detectSwaggerPort(
-  candidates: number[],
-  perPortMs = 30_000
-): Promise<number | undefined> {
-  const races = candidates.map(async (port) => {
-    const ready = await waitForSwagger(port, perPortMs);
-    return ready ? port : undefined;
-  });
-  return new Promise<number | undefined>((resolve) => {
-    let settled = 0;
-    for (const race of races) {
-      race.then((port) => {
-        if (port !== undefined) {
-          resolve(port);
-        } else {
-          settled += 1;
-          if (settled === candidates.length) {
-            resolve(undefined);
-          }
-        }
-      });
-    }
-  });
 }
 
 async function safeCallTool(call: () => Promise<unknown>) {
