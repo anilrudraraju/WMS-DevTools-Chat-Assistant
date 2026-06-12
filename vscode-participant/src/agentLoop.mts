@@ -31,10 +31,34 @@ export async function runWmsAgentLoop(input: {
       try {
         await vscode.commands.executeCommand('sqlservicedesigner.runService');
         input.stream.markdown(
-          '\n✅ **API service is starting.**\n\n' +
-          'SQL Service Designer is validating your YAML files, generating C# code, building and running the service.\n\n' +
-          'Swagger will open in your browser automatically when ready.'
+          '\n⏳ **API service is starting.**\n\n' +
+          'SQL Service Designer is validating your YAML files, generating C# code, ' +
+          'building and running the service.\n\n' +
+          'Waiting for Swagger to become available…'
         );
+
+        const CANDIDATE_PORTS = [5000, 5001, 8080];
+        emitActivity(input, 'Waiting for Swagger UI to be ready...');
+        const swaggerPort = await detectSwaggerPort(CANDIDATE_PORTS, 30_000);
+
+        if (swaggerPort !== undefined) {
+          const swaggerUrl = `http://localhost:${swaggerPort}/swagger`;
+          input.stream.markdown(
+            `\n✅ **API service is running on port ${swaggerPort}.**\n\n` +
+            `Opening Swagger UI at [${swaggerUrl}](${swaggerUrl})…`
+          );
+          await vscode.commands.executeCommand(
+            'simpleBrowser.show',
+            vscode.Uri.parse(swaggerUrl)
+          );
+        } else {
+          input.stream.markdown(
+            '\n⚠️ **Service started but Swagger did not respond within 30 seconds.**\n\n' +
+            'The build may still be running. Once it finishes, open Swagger manually:\n\n' +
+            '`Ctrl+Shift+P` → **Simple Browser: Show** → enter `http://localhost:5000/swagger`\n\n' +
+            'Or check the **SQL Service Designer** Output channel for the actual port.'
+          );
+        }
       } catch (error) {
         input.stream.markdown(
           '\n❌ **Could not start the API service.**\n\n' +
@@ -521,6 +545,46 @@ function isLikelyIncompleteToolResult(result: unknown): boolean {
   const needsMoreInfo = record.needsMoreInfo;
   if (Array.isArray(needsMoreInfo) && needsMoreInfo.length > 0) return true;
   return false;
+}
+
+async function waitForSwagger(port: number, timeoutMs = 30_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  const url = `http://localhost:${port}/swagger/index.html`;
+  while (Date.now() < deadline) {
+    try {
+      const resp = await fetch(url, { signal: AbortSignal.timeout(2000) });
+      if (resp.ok) return true;
+    } catch {
+      // service not ready yet — keep polling
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 1500));
+  }
+  return false;
+}
+
+async function detectSwaggerPort(
+  candidates: number[],
+  perPortMs = 30_000
+): Promise<number | undefined> {
+  const races = candidates.map(async (port) => {
+    const ready = await waitForSwagger(port, perPortMs);
+    return ready ? port : undefined;
+  });
+  return new Promise<number | undefined>((resolve) => {
+    let settled = 0;
+    for (const race of races) {
+      race.then((port) => {
+        if (port !== undefined) {
+          resolve(port);
+        } else {
+          settled += 1;
+          if (settled === candidates.length) {
+            resolve(undefined);
+          }
+        }
+      });
+    }
+  });
 }
 
 async function safeCallTool(call: () => Promise<unknown>) {
