@@ -31,7 +31,9 @@ export async function readWorkspaceFiles(workspaceRoot: string, input: ReadWorks
 }
 
 function summarizeYamlFile(filePath: string, content: string) {
-  const name = matchValue(content, /^name:\s*(.+)$/m);
+  const explicitName = matchValue(content, /^name:\s*(.+)$/m);
+  const inferredName = path.basename(filePath).replace(/\.(mdl|cmd|qry|ctl)\.yaml$/i, '');
+  const name = explicitName ?? inferredName;
   const displayName = matchValue(content, /^displayName:\s*(.+)$/m);
   const route = matchValue(content, /^route:\s*(.+)$/m);
   const model = matchValue(content, /^model:\s*(.+)$/m);

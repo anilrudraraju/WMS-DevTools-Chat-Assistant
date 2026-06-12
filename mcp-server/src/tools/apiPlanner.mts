@@ -11,7 +11,6 @@ import {
   renderHttpTest,
   renderModelYaml,
   renderQueryYaml,
-  toCamelCase,
   toPascalCase
 } from '../templates/apiTemplates.mts';
 
@@ -34,6 +33,8 @@ interface ColumnLike {
   scale?: number;
   nullable?: boolean;
   direction?: string;
+  isPrimaryKey?: boolean;
+  checkConstraint?: string;
 }
 
 interface SqlObjectLike {
@@ -156,7 +157,8 @@ function buildTableOrViewPlan(sqlObject: SqlObjectLike, workspace: WorkspaceSumm
   const route = normalizeRoute(input.route || toKebabCase(apiName));
   const method = (input.method || 'GET').toUpperCase();
   const columns = Array.isArray(sqlObject.columns) ? sqlObject.columns as ColumnLike[] : [];
-  const modelExists = hasWorkspaceFile(workspace, 'model', modelName);
+  const existingModel = findWorkspaceFile(workspace, 'model', modelName);
+  const modelExists = Boolean(existingModel);
   const controller = findController(workspace, route, controllerName);
   const typeMapping = columns.map((column) => ({
     sqlField: column.name,
@@ -167,18 +169,22 @@ function buildTableOrViewPlan(sqlObject: SqlObjectLike, workspace: WorkspaceSumm
     source: sqlObject.source ?? 'database'
   }));
 
+  const modelFilePath = existingModel?.path ?? `MixedVerbsCRUD/models/${modelName}.mdl.yaml`;
+  const queryFilePath = `MixedVerbsCRUD/query/${queryName}.qry.yaml`;
+  const relModelPath = relativeModelPath(queryFilePath, modelFilePath);
+
   const filesToCreate = [];
   if (!modelExists) {
     filesToCreate.push({
       type: 'model',
-      path: `MixedVerbsCRUD/models/${modelName}.mdl.yaml`,
-      preview: renderModelYaml(modelName, columns)
+      path: modelFilePath,
+      preview: renderModelYaml(modelName, columns, sqlObject.type, sqlObject.name)
     });
   }
   filesToCreate.push({
     type: 'query',
-    path: `MixedVerbsCRUD/query/${queryName}.qry.yaml`,
-    preview: renderQueryYaml(queryName, sqlObject.name, modelName)
+    path: queryFilePath,
+    preview: renderQueryYaml(queryName, sqlObject.name, relModelPath)
   });
   filesToCreate.push({
     type: 'httpTest',
@@ -204,6 +210,7 @@ function buildTableOrViewPlan(sqlObject: SqlObjectLike, workspace: WorkspaceSumm
   return {
     plan: {
       apiName,
+      sqlObjectType: sqlObject.type,
       route: `/api/${route}`,
       method,
       sqlObject: `${sqlObject.schema ?? 'dbo'}.${sqlObject.name}`,
@@ -253,6 +260,41 @@ async function readSqlObjectFromWorkspace(
     : undefined;
 }
 
+/**
+ * Reads all CHECK constraint SQL files for a given table name.
+ * Returns a Map of column name (lowercase) to raw CHECK expression.
+ * Skips complex constraints (OR, LIKE, string literals); those are handled
+ * at render time by parseSimpleCheck in apiTemplates.
+ */
+async function readCheckConstraintsForTable(
+  databaseRoot: string,
+  tableName: string
+): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  // Search recursively so the SqlServiceDesignerTestDB/ intermediate folder is handled automatically
+  const files = await findFiles(databaseRoot, (filePath) => {
+    const normalized = filePath.replaceAll(path.sep, '/');
+    const base = path.basename(filePath);
+    return normalized.includes('/Check Constraints/')
+      && base.endsWith('.sql')
+      && base.toLowerCase().startsWith(`${tableName.toLowerCase()}.`);
+  });
+  for (const filePath of files) {
+    const content = await fs.readFile(filePath, 'utf8');
+    // Extract expression from: ADD CONSTRAINT [...] CHECK (expression);
+    // Use [^;]+ to avoid crossing the statement terminator, greedy to grab outer parens
+    const match = content.match(/ADD\s+CONSTRAINT\s+\[[^\]]+\]\s+CHECK\s*\(([^;]+)\)\s*;/i);
+    if (!match) continue;
+    const expression = match[1].trim();
+    // Determine which column this constraint targets (first bracketed identifier before a comparator)
+    const colMatch = expression.match(/^\s*\[?([A-Za-z0-9_]+)\]?\s*[><!=]/);
+    if (colMatch) {
+      result.set(colMatch[1].toLowerCase(), expression);
+    }
+  }
+  return result;
+}
+
 async function readTablesFromWorkspace(databaseRoot: string): Promise<SqlObjectLike[]> {
   const tableFiles = await findFiles(databaseRoot, (filePath) =>
     filePath.replaceAll(path.sep, '/').includes('/Structure/Tables/')
@@ -263,7 +305,14 @@ async function readTablesFromWorkspace(databaseRoot: string): Promise<SqlObjectL
   for (const filePath of tableFiles) {
     const content = await fs.readFile(filePath, 'utf8');
     const table = parseCreateTableYaml(content);
-    if (table) tables.push(table);
+    if (!table) continue;
+    // Attach CHECK constraint text to matching columns (for minValue/maxValue in model)
+    const constraints = await readCheckConstraintsForTable(databaseRoot, table.name);
+    for (const column of table.columns) {
+      const expr = constraints.get(column.name.toLowerCase());
+      if (expr) column.checkConstraint = expr;
+    }
+    tables.push(table);
   }
   return tables;
 }
@@ -311,7 +360,8 @@ function parseCreateTableYaml(content: string): SqlObjectLike | undefined {
     columns.push({
       name: columnName,
       ...parseSqlType(columnType),
-      nullable: !/^\s*nullable:\s*false\s*$/m.test(block)
+      nullable: !/^\s*nullable:\s*false\s*$/m.test(block),
+      isPrimaryKey: /^\s*primaryKey:\s*true\s*$/m.test(block)
     });
   }
 
@@ -365,25 +415,28 @@ function inferViewColumn(expression: string, aliasToTable: Map<string, SqlObject
 }
 
 function inferAggregateColumn(expression: string, alias: string, aliasToTable: Map<string, SqlObjectLike>): ColumnLike | undefined {
+  // COUNT maps to int (Rule 7)
   if (/\bCOUNT\s*\(/i.test(expression)) return { name: alias, type: 'int', nullable: false };
 
   const aggregateMatch = expression.match(/\b(AVG|SUM|MAX|MIN)\s*\(\s*([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\s*\)/i);
   if (!aggregateMatch) return undefined;
 
   const aggregate = aggregateMatch[1].toUpperCase();
+
+  // SUM maps to decimal(38, 2) regardless of source column type (Rule 7)
+  if (aggregate === 'SUM') {
+    return { name: alias, type: 'decimal', precision: 38, scale: 2, nullable: true };
+  }
+
+  // AVG maps to decimal(38, 6) (Rule 7)
+  if (aggregate === 'AVG') {
+    return { name: alias, type: 'decimal', precision: 38, scale: 6, nullable: true };
+  }
+
+  // MIN/MAX inherit source column type
   const table = aliasToTable.get(aggregateMatch[2]);
   const column = table?.columns.find((candidate) => same(candidate.name, aggregateMatch[3]));
   if (!column) return undefined;
-
-  if (aggregate === 'AVG') {
-    if (['decimal', 'numeric', 'money', 'smallmoney'].includes(column.type.toLowerCase())) {
-      return { ...column, name: alias, type: 'decimal', nullable: true };
-    }
-    if (['float', 'real'].includes(column.type.toLowerCase())) {
-      return { ...column, name: alias, type: 'double', nullable: true };
-    }
-    return { ...column, name: alias, type: 'decimal', nullable: true };
-  }
 
   return { ...column, name: alias, nullable: column.nullable };
 }
@@ -574,7 +627,8 @@ function buildStoredProcedurePlan(procedure: StoredProcedureLike, workspace: Wor
   const route = normalizeRoute(input.route || toKebabCase(apiName));
   const method = (input.method || 'POST').toUpperCase();
   const parameters = Array.isArray(procedure.parameters) ? procedure.parameters as ColumnLike[] : [];
-  const modelExists = hasWorkspaceFile(workspace, 'model', modelName);
+  const existingModel = findWorkspaceFile(workspace, 'model', modelName);
+  const modelExists = Boolean(existingModel);
   const controller = findController(workspace, route, controllerName);
   const warnings = [];
 
@@ -596,7 +650,7 @@ function buildStoredProcedurePlan(procedure: StoredProcedureLike, workspace: Wor
     filesToCreate.push({
       type: 'model',
       path: `MixedVerbsCRUD/models/${modelName}.mdl.yaml`,
-      preview: renderModelYaml(modelName, [])
+      preview: renderModelYaml(modelName, [], 'table', procedure.name)
     });
   }
   filesToCreate.push({
@@ -666,8 +720,13 @@ function findProcedure(result: unknown, schema: string, name: string) {
   );
 }
 
-function hasWorkspaceFile(workspace: WorkspaceSummary, kind: string, name: string) {
-  return (workspace.files ?? []).some((file) => file.kind === kind && same(file.name, name));
+function findWorkspaceFile(workspace: WorkspaceSummary, kind: string, name: string) {
+  return (workspace.files ?? []).find((file) => {
+    if (file.kind !== kind) return false;
+    if (file.name && same(file.name, name)) return true;
+    const baseName = path.posix.basename(file.path).replace(/\.(mdl|cmd|qry|ctl)\.yaml$/i, '');
+    return same(baseName, name) || same(baseName, `${name}Model`);
+  });
 }
 
 function findController(workspace: WorkspaceSummary, route: string, fallbackName: string) {
@@ -731,6 +790,14 @@ function singularize(value: string) {
 
 function capitalize(value: string) {
   return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+/** Compute a POSIX-style relative path from a query file to the model file. */
+function relativeModelPath(queryFilePath: string, modelFilePath: string): string {
+  const queryDir = path.posix.dirname(queryFilePath.replaceAll(path.sep, '/'));
+  const modelNorm = modelFilePath.replaceAll(path.sep, '/');
+  const rel = path.posix.relative(queryDir, modelNorm);
+  return rel.startsWith('.') ? rel : `./${rel}`;
 }
 
 function same(left: string, right: string) {

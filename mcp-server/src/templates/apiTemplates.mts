@@ -5,6 +5,8 @@ export interface TemplateColumn {
   precision?: number;
   scale?: number;
   direction?: string;
+  isPrimaryKey?: boolean;
+  checkConstraint?: string;
 }
 
 export function mapSqlTypeToSsd(column: TemplateColumn) {
@@ -39,38 +41,62 @@ export function mapSqlTypeToSsd(column: TemplateColumn) {
   return { type: 'string' };
 }
 
-export function renderModelYaml(modelName: string, columns: TemplateColumn[]) {
+export function renderModelYaml(
+  modelName: string,
+  columns: TemplateColumn[],
+  sourceType: 'table' | 'view' = 'table',
+  sourceName = modelName
+) {
   const lines = [
-    `name: ${modelName}`,
-    `displayName: "${toDisplayName(modelName)}"`,
+    'displayName: ""',
+    'description: ""',
+    'dbSource:',
+    `  type: ${sourceType}`,
+    `  name: ${sourceName}`,
     'fields:'
   ];
   if (columns.length === 0) {
     lines.push('  # TODO: confirm response fields for this stored procedure');
   }
+  let viewKeyAssigned = false;
   for (const column of columns) {
     const mapped = mapSqlTypeToSsd(column);
-    const fieldName = toCamelCase(column.name);
+    const fieldName = column.name;
+    const isKey = sourceType === 'view'
+      ? column.isPrimaryKey === true && !viewKeyAssigned
+      : column.isPrimaryKey === true;
+    if (isKey && sourceType === 'view') viewKeyAssigned = true;
     lines.push(`  ${fieldName}:`);
-    lines.push(`    displayName: "${toDisplayName(fieldName)}"`);
     lines.push(`    type: ${mapped.type}`);
+    lines.push('    description: ""');
+    lines.push(`    dbName: ${column.name}`);
+    lines.push(`    isKey: ${isKey}`);
+    // Gather all validation entries before emitting so we only write the block if non-empty
+    const validationLines: string[] = [];
     if (mapped.validation) {
-      const validation = Object.entries(mapped.validation).filter(([, value]) => value !== undefined);
-      if (validation.length > 0) {
-        lines.push('    validation:');
-        for (const [key, value] of validation) lines.push(`      ${key}: ${value}`);
-      }
+      if (typeof mapped.validation.maxLength === 'number') validationLines.push(`      maxLength: ${mapped.validation.maxLength}`);
+      if (typeof mapped.validation.precision === 'number') validationLines.push(`      precision: ${mapped.validation.precision}`);
+      if (typeof mapped.validation.scale === 'number') validationLines.push(`      scale: ${mapped.validation.scale}`);
+    }
+    if (column.checkConstraint) {
+      const check = parseSimpleCheck(column.checkConstraint, column.name);
+      if (check.minValue !== undefined) validationLines.push(`      minValue: ${check.minValue}`);
+      if (check.maxValue !== undefined) validationLines.push(`      maxValue: ${check.maxValue}`);
+    }
+    if (validationLines.length > 0) {
+      lines.push('    validation:');
+      lines.push(...validationLines);
     }
   }
   return lines.join('\n');
 }
 
-export function renderQueryYaml(queryName: string, target: string, modelName: string) {
+export function renderQueryYaml(queryName: string, target: string, modelPath: string) {
   return [
-    `name: ${queryName}`,
-    `displayName: "${toDisplayName(queryName)}"`,
+    'displayName: ""',
+    'description: ""',
     `target: ${target}`,
-    `model: ${modelName}`
+    `model: ${modelPath}`
   ].join('\n');
 }
 
@@ -107,6 +133,8 @@ export function renderControllerYaml(controllerName: string, displayNameSource: 
   return [
     `name: ${controllerName}`,
     `displayName: "${toDisplayName(displayNameSource)}"`,
+    'description: ""',
+    'type: web',
     `route: ${route}`,
     'operations:',
     ...operations.map((operation) => `  - ${operation}`)
@@ -142,4 +170,41 @@ export function toPascalCase(value: string) {
     .filter(Boolean)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join('');
+}
+
+/**
+ * Parses ONLY simple numeric range CHECK constraints. Returns {} for complex ones.
+ *
+ * Handles:
+ *   [col] >= X AND [col] <= Y returns { minValue: X, maxValue: Y }
+ *   [col] >= X returns { minValue: X }
+ *   [col] <= Y returns { maxValue: Y }
+ *   [col] > X / [col] < Y returns { minValue: X } / { maxValue: Y }
+ *
+ * Skips (returns {}):
+ *   OR-lists, LIKE patterns, string literals, multi-column or function checks
+ */
+function parseSimpleCheck(
+  check: string,
+  colName: string
+): { minValue?: number; maxValue?: number } {
+  const c = check.replace(/[\[\]()]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/\bOR\b/i.test(c)) return {};
+  if (/\bLIKE\b/i.test(c)) return {};
+  if (/'[^']*'/.test(c)) return {};
+
+  const result: { minValue?: number; maxValue?: number } = {};
+  const col = colName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  const geq = new RegExp(`${col}\\s*>=\\s*(-?\\d+(?:\\.\\d+)?)`, 'i').exec(c);
+  const gt  = new RegExp(`${col}\\s*>\\s*(-?\\d+(?:\\.\\d+)?)`, 'i').exec(c);
+  const leq = new RegExp(`${col}\\s*<=\\s*(-?\\d+(?:\\.\\d+)?)`, 'i').exec(c);
+  const lt  = new RegExp(`${col}\\s*<\\s*(-?\\d+(?:\\.\\d+)?)`, 'i').exec(c);
+
+  if (geq) result.minValue = Number(geq[1]);
+  else if (gt) result.minValue = Number(gt[1]);
+  if (leq) result.maxValue = Number(leq[1]);
+  else if (lt) result.maxValue = Number(lt[1]);
+
+  return result;
 }

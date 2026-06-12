@@ -134,6 +134,8 @@ async function buildWriteSpecs(workspaceRoot: string, plan: Record<string, unkno
   const route = String(plan.route ?? '');
   const method = String(plan.method ?? 'GET');
   const sqlObject = String(plan.sqlObject ?? '');
+  const sqlObjectType = String(plan.sqlObjectType ?? 'table') as ApiObjectType;
+  const sqlObjectName = sqlObject.split('.').pop() ?? sqlObject;
   const modelName = apiName;
   const queryName = apiName.startsWith('Get') ? apiName : `Get${apiName}`;
   const controllerName = `${modelName}Controller`;
@@ -147,17 +149,21 @@ async function buildWriteSpecs(workspaceRoot: string, plan: Record<string, unkno
       kind: 'model',
       path: modelFile.path,
       absolutePath: path.resolve(workspaceRoot, modelFile.path),
-      content: modelFile.preview ?? renderModelYaml(modelName, [])
+      content: modelFile.preview ?? renderModelYaml(modelName, [], sqlObjectType, sqlObjectName)
     });
   }
 
   const queryFile = findCreateSpec(plan, 'query');
   if (queryFile) {
+    const modelPath = path
+      .relative(path.dirname(path.resolve(workspaceRoot, queryFile.path)), path.resolve(workspaceRoot, modelFile?.path ?? `MixedVerbsCRUD/models/${modelName}.mdl.yaml`))
+      .replaceAll(path.sep, '/');
+    const normalizedModelPath = modelPath.startsWith('.') ? modelPath : `./${modelPath}`;
     files.push({
       kind: 'query',
       path: queryFile.path,
       absolutePath: path.resolve(workspaceRoot, queryFile.path),
-      content: queryFile.preview ?? renderQueryYaml(queryName, sqlObject.split('.').pop() ?? sqlObject, modelName)
+      content: queryFile.preview ?? renderQueryYaml(queryName, sqlObjectName, normalizedModelPath)
     });
   }
 
@@ -203,22 +209,39 @@ async function buildControllerContent(
 ) {
   try {
     const existing = await fs.readFile(controllerPath, 'utf8');
-    if (existing.includes(`- ${operation}`)) return existing;
+    let updated = ensureControllerType(existing);
+    if (updated.includes(`- ${operation}`)) return updated;
     if (/^\s*operations:\s*$/m.test(existing)) {
-      const lines = existing.split(/\r?\n/);
+      const lines = updated.split(/\r?\n/);
       const index = lines.findIndex((line) => line.trim() === 'operations:');
       if (index !== -1) {
         lines.splice(index + 1, 0, `  - ${operation}`);
         return lines.join('\n');
       }
     }
-    return preview;
+    return updated === existing ? preview : updated;
   } catch (error) {
     if ((error as { code?: string }).code === 'ENOENT') {
       return renderControllerYaml(controllerName, modelName, route, [operation]);
     }
     throw error;
   }
+}
+
+function ensureControllerType(content: string) {
+  if (/^type:\s+\S+/m.test(content)) return content;
+  const lines = content.split(/\r?\n/);
+  const routeIndex = lines.findIndex((line) => /^route:\s+\S+/.test(line));
+  if (routeIndex !== -1) {
+    lines.splice(routeIndex, 0, 'type: web');
+    return lines.join('\n');
+  }
+  const operationsIndex = lines.findIndex((line) => line.trim() === 'operations:');
+  if (operationsIndex !== -1) {
+    lines.splice(operationsIndex, 0, 'type: web');
+    return lines.join('\n');
+  }
+  return `${content.trimEnd()}\ntype: web`;
 }
 
 async function writeFileWithValidation(

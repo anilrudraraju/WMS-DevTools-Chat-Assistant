@@ -25,10 +25,19 @@ SELECT SCHEMA_NAME(o.schema_id) AS schema_name,
        c.max_length,
        c.precision,
        c.scale,
-       c.is_nullable
+       c.is_nullable,
+       CASE WHEN pk.column_id IS NULL THEN CAST(0 AS bit) ELSE CAST(1 AS bit) END AS is_primary_key
 FROM sys.objects o
 JOIN sys.columns c ON c.object_id = o.object_id
 JOIN sys.types t ON t.user_type_id = c.user_type_id
+OUTER APPLY (
+  SELECT TOP 1 ic.column_id
+  FROM sys.indexes i
+  JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+  WHERE i.object_id = o.object_id
+    AND i.is_primary_key = 1
+    AND ic.column_id = c.column_id
+) pk
 WHERE o.type IN ('U', 'V')
 ORDER BY SCHEMA_NAME(o.schema_id), o.name, c.column_id;
 `;
@@ -105,7 +114,8 @@ export async function listTablesAndViews(bridge: BridgeClient) {
       maxLength: normalizeSqlMaxLength(row.column_type, row.max_length),
       precision: Number(row.precision ?? 0),
       scale: Number(row.scale ?? 0),
-      nullable: Boolean(row.is_nullable)
+      nullable: Boolean(row.is_nullable),
+      isPrimaryKey: Boolean(row.is_primary_key)
     });
   }
 

@@ -154,20 +154,31 @@ test('mapSqlTypeToSsd maps common SQL Server types to SSD types', () => {
 
 test('API templates render reusable SSD YAML previews', () => {
   const model = renderModelYaml('ActiveUsersWithOrders', [
-    { name: 'UserName', type: 'nvarchar', maxLength: 100 },
+    { name: 'UserId', type: 'int', isPrimaryKey: true },
+    { name: 'UserName', type: 'nvarchar', maxLength: 100, checkConstraint: "[UserName] LIKE '%@%.%'" },
+    { name: 'Age', type: 'int', checkConstraint: '[Age]>=(0) AND [Age]<=(150)' },
     { name: 'TotalOrderAmount', type: 'decimal', precision: 10, scale: 2 }
-  ]);
+  ], 'view', 'vw_ActiveUsersWithOrders');
 
-  assert.match(model, /name: ActiveUsersWithOrders/);
-  assert.match(model, /userName:/);
+  assert.match(model, /displayName: ""/);
+  assert.match(model, /description: ""/);
+  assert.match(model, /dbSource:/);
+  assert.match(model, /type: view/);
+  assert.match(model, /name: vw_ActiveUsersWithOrders/);
+  assert.match(model, /UserId:\n    type: int\n    description: ""\n    dbName: UserId\n    isKey: true/);
+  assert.match(model, /UserName:/);
+  assert.match(model, /dbName: UserName/);
   assert.match(model, /maxLength: 100/);
-  assert.match(model, /totalOrderAmount:/);
+  assert.doesNotMatch(model, /LIKE/);
+  assert.match(model, /Age:\n    type: int[\s\S]*validation:\n      minValue: 0\n      maxValue: 150/);
+  assert.match(model, /TotalOrderAmount:/);
   assert.match(model, /precision: 10/);
-  assert.equal(renderQueryYaml('GetActiveUsersWithOrders', 'vw_ActiveUsersWithOrders', 'ActiveUsersWithOrders'), [
-    'name: GetActiveUsersWithOrders',
-    'displayName: "Get Active Users With Orders"',
+  assert.match(model, /scale: 2/);
+  assert.equal(renderQueryYaml('GetActiveUsersWithOrders', 'vw_ActiveUsersWithOrders', './UserModel.mdl.yaml'), [
+    'displayName: ""',
+    'description: ""',
     'target: vw_ActiveUsersWithOrders',
-    'model: ActiveUsersWithOrders'
+    'model: ./UserModel.mdl.yaml'
   ].join('\n'));
 });
 
@@ -226,7 +237,9 @@ test('planApiFromSqlObject creates a read-only view API plan with type mappings'
     ['username', 'string'],
     ['isActive', 'bool']
   ]);
-  assert.match(result.plan.filesToCreate[0].preview, /type: string/);
+  assert.match(result.plan.filesToCreate[0].preview, /displayName: ""/);
+  assert.match(result.plan.filesToCreate[0].preview, /dbSource:/);
+  assert.match(result.plan.filesToCreate[0].preview, /type: view/);
   assert.match(result.plan.filesToCreate[0].preview, /maxLength: 100/);
 });
 
@@ -251,8 +264,9 @@ test('planApiFromSqlObject falls back to Database YAML when live DB is unavailab
   assert.equal(result.plan.filesToCreate.find((file: any) => file.type === 'model').path, 'MixedVerbsCRUD/models/ActiveUsersWithOrders.mdl.yaml');
   assert.equal(result.plan.filesToCreate.find((file: any) => file.type === 'query').path, 'MixedVerbsCRUD/query/GetActiveUsersWithOrders.qry.yaml');
   assert.equal(result.plan.filesToCreate.find((file: any) => file.type === 'controller').path, 'MixedVerbsCRUD/controller/ActiveUsersWithOrdersController.ctl.yaml');
-  assert.match(result.plan.filesToCreate.find((file: any) => file.type === 'query').preview, /model: ActiveUsersWithOrders/);
+  assert.match(result.plan.filesToCreate.find((file: any) => file.type === 'query').preview, /model: .*ActiveUsersWithOrders\.mdl\.yaml/);
   assert.match(result.plan.filesToCreate.find((file: any) => file.type === 'controller').preview, /name: ActiveUsersWithOrdersController/);
+  assert.match(result.plan.filesToCreate.find((file: any) => file.type === 'controller').preview, /type: web/);
   assert.match(result.warnings.join('\n'), /inferred from the SQL Service Designer changelog YAML files|workspace YAML definition/);
   assert.deepEqual(result.typeMapping.map((entry: any) => [entry.sqlField, entry.sqlType, entry.ssdType]), [
     ['UserId', 'int', 'int'],
@@ -262,11 +276,11 @@ test('planApiFromSqlObject falls back to Database YAML when live DB is unavailab
     ['Salary', 'decimal(10,2)', 'decimal'],
     ['DepartmentName', 'nvarchar(100)', 'string'],
     ['TotalOrders', 'int', 'int'],
-    ['TotalOrderAmount', 'decimal(10,2)', 'decimal'],
+    ['TotalOrderAmount', 'decimal(38,2)', 'decimal'],   // SUM Rule 7: decimal(38,2)
     ['HireDate', 'datetime', 'DateTime'],
     ['CreatedDate', 'datetime', 'DateTime']
   ]);
-  assert.match(result.plan.filesToCreate[0].preview, /userName:/);
+  assert.match(result.plan.filesToCreate[0].preview, /UserName:/);
   assert.match(result.plan.filesToCreate[0].preview, /maxLength: 100/);
 });
 
@@ -295,7 +309,7 @@ test('planApiFromSqlObject prefers workspace YAML for exact view mapping', async
     ['Salary', 'decimal(10,2)', 'decimal'],
     ['DepartmentName', 'nvarchar(100)', 'string'],
     ['TotalOrders', 'int', 'int'],
-    ['TotalOrderAmount', 'decimal(10,2)', 'decimal'],
+    ['TotalOrderAmount', 'decimal(38,2)', 'decimal'],   // SUM Rule 7: decimal(38,2)
     ['HireDate', 'datetime', 'DateTime'],
     ['CreatedDate', 'datetime', 'DateTime']
   ]);
@@ -318,9 +332,9 @@ test('planApiFromSqlObject maps aggregate salary columns as decimal', async () =
   }) as any;
 
   assert.deepEqual(result.typeMapping.filter((entry: any) => ['AverageSalary', 'MaxSalary', 'MinSalary'].includes(entry.sqlField)).map((entry: any) => [entry.sqlField, entry.sqlType, entry.ssdType]), [
-    ['AverageSalary', 'decimal(10,2)', 'decimal'],
-    ['MaxSalary', 'decimal(10,2)', 'decimal'],
-    ['MinSalary', 'decimal(10,2)', 'decimal']
+    ['AverageSalary', 'decimal(38,6)', 'decimal'],   // AVG Rule 7: decimal(38,6)
+    ['MaxSalary', 'decimal(10,2)', 'decimal'],        // MAX inherits source column
+    ['MinSalary', 'decimal(10,2)', 'decimal']         // MIN inherits source column
   ]);
 });
 
@@ -389,7 +403,8 @@ test('createApiFromSqlObject previews and writes table API files with confirmati
         max_length: 4,
         precision: 10,
         scale: 0,
-        is_nullable: false
+        is_nullable: false,
+        is_primary_key: true
       }
     ]
   });
@@ -423,6 +438,12 @@ test('createApiFromSqlObject previews and writes table API files with confirmati
   assert.ok(await fs.stat(path.join(root, 'MixedVerbsCRUD', 'query', 'GetActiveUsers.qry.yaml')));
   assert.ok(await fs.stat(path.join(root, 'MixedVerbsCRUD', 'controller', 'ActiveUsersController.ctl.yaml')));
   assert.ok(await fs.stat(path.join(root, 'MixedVerbsCRUD', 'tests', 'GetActiveUsers.http')));
+  const modelContent = await fs.readFile(path.join(root, 'MixedVerbsCRUD', 'models', 'ActiveUsers.mdl.yaml'), 'utf8');
+  const controllerContent = await fs.readFile(path.join(root, 'MixedVerbsCRUD', 'controller', 'ActiveUsersController.ctl.yaml'), 'utf8');
+  assert.match(modelContent, /displayName: ""/);
+  assert.match(modelContent, /dbSource:/);
+  assert.match(modelContent, /userId:\n    type: int\n    description: ""\n    dbName: userId\n    isKey: true/);
+  assert.match(controllerContent, /type: web/);
 });
 
 test('build_assistant_context grounds answers in SSD docs', async () => {
