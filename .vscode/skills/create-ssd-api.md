@@ -32,4 +32,8 @@ When a user asks to create or plan an API:
    - Never call `create_api_from_sql_object` without explicit user confirmation in the current conversation turn.
    - Never skip the plan step — always show the plan before asking for confirmation.
 
+7. After files are successfully written, ask the user: "Would you like me to start the API service now? This will validate, generate, build and run the service, then open Swagger in your browser."
+8. If the user confirms, the participant will execute the Run API Service command directly.
+9. Never attempt to start the service without explicit user confirmation in the current turn.
+
 For tables and views, prefer a read-only GET query endpoint. For stored procedures, default to POST for command planning and warn when the procedure name suggests a mutating operation.

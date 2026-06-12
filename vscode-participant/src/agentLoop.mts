@@ -13,6 +13,7 @@ interface PendingApiWriteRequest {
 }
 
 const pendingApiWriteRequests = new Map<string, PendingApiWriteRequest>();
+let pendingServiceStart = false;
 
 export async function runWmsAgentLoop(input: {
   model: vscode.LanguageModelChat;
@@ -24,6 +25,26 @@ export async function runWmsAgentLoop(input: {
 }): Promise<string> {
   const session = startMcpSession();
   try {
+    if (pendingServiceStart && isConfirmation(input.prompt)) {
+      pendingServiceStart = false;
+      emitActivity(input, 'Starting the API service...');
+      try {
+        await vscode.commands.executeCommand('sqlservicedesigner.runService');
+        input.stream.markdown(
+          '\n✅ **API service is starting.**\n\n' +
+          'SQL Service Designer is validating your YAML files, generating C# code, building and running the service.\n\n' +
+          'Swagger will open in your browser automatically when ready.'
+        );
+      } catch (error) {
+        input.stream.markdown(
+          '\n❌ **Could not start the API service.**\n\n' +
+          `Error: ${error instanceof Error ? error.message : String(error)}\n\n` +
+          'You can start it manually: `Ctrl+Shift+P` → **Run API Service**.'
+        );
+      }
+      return '';
+    }
+
     emitActivity(input, 'I’m connecting to the MCP server.');
     await session.initialize();
     emitActivity(input, 'I’ve got the server, and I’m loading the available tools.');
@@ -151,6 +172,22 @@ export async function runWmsAgentLoop(input: {
             disabledToolNames.add(toolCall.name);
           }
           emitActivity(input, buildToolStatusMessage(toolCall.name, objectName, toolInput, result, isToolFailure(result)));
+          if (toolCall.name === 'create_api_from_sql_object') {
+            const writeSucceeded =
+              Boolean((result as any)?.ok === true)
+              || (Array.isArray((result as any)?.writtenFiles) && (result as any).writtenFiles.length > 0)
+              || Boolean((result as any)?.plan != null);
+            if (writeSucceeded) {
+              pendingServiceStart = true;
+              input.stream.markdown(
+                '\n\n---\n**Files written successfully.**\n\n' +
+                'Would you like me to start the API service now? ' +
+                'This will validate, generate, build and run the service, ' +
+                'then open Swagger in your browser.\n\n' +
+                'Reply **yes** to start.'
+              );
+            }
+          }
           const planSteps = (result as any)?.plan?.steps;
           if (Array.isArray(planSteps) && planSteps.length > 0) {
             input.stream.markdown(`\nHere\'s what I worked through:\n`);
@@ -421,6 +458,15 @@ function stableStringify(value: unknown): string {
 function isAffirmativeWritePrompt(prompt: string) {
   const normalized = prompt.trim().toLowerCase();
   return /^(y|yes|yeah|yep|sure|ok|okay|go ahead|please do|do it|write them|please write|confirm)\b/.test(normalized);
+}
+
+function isConfirmation(prompt: string): boolean {
+  const lower = prompt.trim().toLowerCase();
+  return [
+    'yes', 'y', 'yes please', 'go ahead', 'do it',
+    'start it', 'run it', 'start', 'run', 'ok', 'okay',
+    'sure', 'yep', 'yup', 'absolutely', 'please do'
+  ].some((phrase) => lower === phrase || lower.startsWith(phrase + ' '));
 }
 
 function isLikelyIncompleteToolResult(result: unknown): boolean {
