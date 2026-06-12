@@ -266,9 +266,29 @@ export async function runWmsAgentLoop(input: {
         };
         pendingApiWriteRequests.delete(objectKey);
         pendingApiWriteRequests.set(objectKey, request);
-        const question = 'Would you like me to write these files to the workspace?';
-        input.stream.markdown(question);
-        return question;
+
+        // Render the plan file previews via the LLM so the YAML content is shown.
+        emitActivity(input, 'Rendering the API plan...');
+        const planResponse = await input.model.sendRequest([
+          ...messages,
+          vscode.LanguageModelChatMessage.User([
+            'Use the tool results above to show the API plan to the user.',
+            'Do not call any more tools.',
+            'For each file in the plan, show its path as a heading and render its full YAML content in a fenced ```yaml code block.',
+            'Show filesToCreate files first, then filesToUpdate files.',
+            'After showing all files, end with the line: "Would you like me to write these files to the workspace?"',
+            `User: ${input.prompt}`
+          ].join('\n'))
+        ], undefined, input.token);
+
+        let planText = '';
+        for await (const chunk of planResponse.stream) {
+          if (chunk instanceof vscode.LanguageModelTextPart) {
+            planText += chunk.value;
+            input.stream.markdown(chunk.value);
+          }
+        }
+        return planText;
       }
 
       emitActivity(input, 'I have enough to put together the result now.');
