@@ -25,12 +25,11 @@ When a user asks to create or plan an API:
 4. Present the plan in dependency order: model -> command/query -> controller -> test file.
 5. Include warnings, unresolved questions, and type mappings.
 6. If the user asks to create, generate, or write files (not just plan or preview), follow this two-step confirmation flow:
-   - Step 1: Call `plan_api_from_sql_object` first to get the plan. Show it to the user in full.
-   - Step 2: Ask the user explicitly: "Would you like me to write these files to the workspace?"
-   - Step 3: If the user confirms (says yes, go ahead, write them, etc.), call `create_api_from_sql_object` with the same sqlObjectType, schema, and name as the plan, plus confirmed: true.
-   - Step 4: `create_api_from_sql_object` writes all four files in one call. Report which files were written.
-   - Never call `create_api_from_sql_object` without explicit user confirmation in the current conversation turn.
-   - Never skip the plan step — always show the plan before asking for confirmation.
+   - Step 1: Call `plan_api_from_sql_object` first to get the plan.
+   - Step 2: Show the FULL plan to the user — every file must be rendered as a separate heading with its complete YAML content in a fenced code block. Do not summarize. Do not skip any file. Show model, query/command, controller, and test file in full before asking anything.
+   - Step 3: Only AFTER showing all file previews in full, ask: "Would you like me to write these files to the workspace?"
+   - Step 4: If the user confirms, call `create_api_from_sql_object`.
+   - Never ask for confirmation before showing the full file contents.
 
 7. After files are successfully written, ask the user: "Would you like me to start the API service now? This will validate, generate, build and run the service, then open Swagger in your browser."
 8. If the user confirms, the participant will execute the Run API Service command directly.
