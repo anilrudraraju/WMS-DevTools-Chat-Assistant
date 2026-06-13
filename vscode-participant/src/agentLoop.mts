@@ -9,18 +9,8 @@ const MAX_TOOL_ROUNDS = 6;
 // All mutable cross-turn state lives here — nowhere else in this file.
 // Each turn reads the current phase, acts on it, and transitions explicitly.
 
-interface PendingApiWriteRequest {
-  sqlObjectType: string;
-  schema: string;
-  name: string;
-  apiName?: string;
-  route?: string;
-  method?: string;
-}
-
 type ConversationState =
   | { phase: 'idle' }
-  | { phase: 'awaitingFileWriteConfirmation'; request: PendingApiWriteRequest }
   | { phase: 'awaitingServiceStartConfirmation'; apiName: string }
   | { phase: 'serviceStarting' };
 
@@ -94,29 +84,6 @@ export async function runWmsAgentLoop(input: {
     return '';
   }
 
-  // ── Phase: awaitingFileWriteConfirmation ───────────────────────────────────
-  if (conversationState.phase === 'awaitingFileWriteConfirmation') {
-    const { request } = conversationState;
-
-    if (isConfirmation(input.prompt)) {
-      transitionTo({ phase: 'idle' }, input.log);
-      return writeApiFiles(input, request);
-    }
-
-    if (isNegation(input.prompt)) {
-      transitionTo({ phase: 'idle' }, input.log);
-      input.stream.markdown('Okay — no files written. Let me know when you\'re ready.');
-      return '';
-    }
-
-    // Re-prompt.
-    input.stream.markdown(
-      `Ready to write the API files for **${request.schema}.${request.name}**.\n\n` +
-      'Would you like me to write these files to the workspace? Reply **yes** or **no**.'
-    );
-    return '';
-  }
-
   // ── Direct service-start request (phase: idle) ────────────────────────────
   if (isDirectServiceStartRequest(input.prompt)) {
     transitionTo({ phase: 'serviceStarting' }, input.log);
@@ -130,44 +97,6 @@ export async function runWmsAgentLoop(input: {
 // ---------------------------------------------------------------------------
 // Write API files
 // ---------------------------------------------------------------------------
-
-async function writeApiFiles(
-  input: Parameters<typeof runWmsAgentLoop>[0],
-  request: PendingApiWriteRequest
-): Promise<string> {
-  const session = startMcpSession();
-  try {
-    emitActivity(input, `Writing the files you confirmed for ${request.schema}.${request.name}.`);
-    const result = await safeCallTool(() =>
-      session.callTool('create_api_from_sql_object', { ...request, confirmed: true })
-    );
-
-    const failed = isToolFailure(result);
-    emitActivity(input, buildToolStatusMessage('create_api_from_sql_object', request.name, asRecord(request), result, failed));
-    emitToolResultPreview(input, 'create_api_from_sql_object', result);
-
-    if (failed) {
-      transitionTo({ phase: 'idle' }, input.log);
-      input.stream.markdown('I could not write the files.');
-      return 'I could not write the files.';
-    }
-
-    const text = `Done — API files written for **${request.schema}.${request.name}**.`;
-    input.stream.markdown(text);
-
-    transitionTo({ phase: 'awaitingServiceStartConfirmation', apiName: request.apiName ?? request.name }, input.log);
-    input.stream.markdown(
-      '\n\n---\n**Files written successfully.**\n\n' +
-      'Would you like me to start the API service now? ' +
-      'This will validate, generate, build and run the service, ' +
-      'then open Swagger in VS Code.\n\n' +
-      'Reply **yes** or **no**.'
-    );
-    return text;
-  } finally {
-    session.dispose();
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Run API service + poll for Swagger
@@ -241,7 +170,7 @@ async function runToolLoop(input: Parameters<typeof runWmsAgentLoop>[0]): Promis
         '- You have access to MCP tools. Use them when current database or workspace facts are needed.',
         '- When the user asks to plan or create an API for a specific named table, view, or stored procedure, call plan_api_from_sql_object DIRECTLY with the sqlObjectType and name. Do NOT call list_tables_and_views or list_stored_procedures first.',
         '- plan_api_from_sql_object reads checked-in workspace YAML definitions when the live database is unavailable, so it works even without a database connection.',
-        '- After showing a successful API plan preview, always ask the user: "Would you like me to write these files to the workspace?" Do not write files until they confirm.',
+        '- plan_api_from_sql_object is preview-only. Show the plan and stop; do not ask to write files after a plan.',
         '- When the user confirms they want the files written, call create_api_from_sql_object with the same sqlObjectType, schema, and name as the plan, plus confirmed: true. This will write all four files at once.',
         '- write_yaml_file is for writing a single file only. Use create_api_from_sql_object for full API generation.',
         '- Never call create_api_from_sql_object or write_yaml_file unless the user has explicitly said yes in this conversation turn.',
@@ -384,25 +313,13 @@ async function runToolLoop(input: Parameters<typeof runWmsAgentLoop>[0]): Promis
         return `Done - API files written for **${schema}.${name}**.`;
       }
 
-      // Successful plan → transition to awaitingFileWriteConfirmation.
+      // Successful plan → show preview only and stop.
       const successfulPlan = toolResults.find((entry) =>
         entry.name === 'plan_api_from_sql_object'
         && !isToolFailure(entry.result)
         && Boolean((entry.result as any)?.plan)
       );
       if (successfulPlan) {
-        const plan = (successfulPlan.result as any).plan as Record<string, unknown>;
-        const schema = String((successfulPlan.input as any)?.schema ?? 'dbo');
-        const name = String((successfulPlan.input as any)?.name ?? '');
-        const request: PendingApiWriteRequest = {
-          sqlObjectType: String((successfulPlan.input as any)?.sqlObjectType ?? ''),
-          schema,
-          name,
-          apiName: typeof plan.apiName === 'string' ? plan.apiName : undefined,
-          route: typeof plan.route === 'string' ? plan.route : undefined,
-          method: typeof plan.method === 'string' ? plan.method : undefined
-        };
-        transitionTo({ phase: 'awaitingFileWriteConfirmation', request }, input.log);
         const planText = renderApiPlanResponse(successfulPlan.result);
         input.stream.markdown(planText);
         return planText;
@@ -658,7 +575,6 @@ function renderApiPlanResponse(result: unknown) {
     parts.push('', '**Questions**', ...questions.map((question) => `- ${String(question)}`));
   }
 
-  parts.push('', 'Would you like me to write these files to the workspace?');
   return parts.join('\n');
 }
 
