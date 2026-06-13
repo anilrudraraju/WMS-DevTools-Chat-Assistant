@@ -59,17 +59,27 @@ export async function callMcpTool(name: string, args: Record<string, unknown>): 
 }
 
 export function startMcpSession() {
-  const workspaceRoot = getWorkspaceRoot();
-  const serverPath = path.join(workspaceRoot, 'mcp-server', 'src', 'index.mts');
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  if (folders.length === 0) {
+    throw new Error('Open the WMS DevTools workspace before using @wms.');
+  }
+
+  // The extension root is the folder that contains mcp-server/.
+  // The SSD project root is any other open folder (multi-root workspace).
+  const extensionRoot = getExtensionRoot(folders);
+  const projectRoot = getSsdProjectRoot(folders);
+
+  const serverPath = path.join(extensionRoot, 'mcp-server', 'src', 'index.mts');
   console.log(`[WMS DevTools] Starting MCP server: ${serverPath}`);
+  console.log(`[WMS DevTools] SSD project root: ${projectRoot}`);
 
   const transport = new StdioClientTransport({
     command: 'node',
     args: ['--experimental-strip-types', serverPath, 'serve'],
-    cwd: workspaceRoot,
+    cwd: projectRoot,
     env: {
       ...process.env,
-      WMS_WORKSPACE_ROOT: workspaceRoot
+      WMS_WORKSPACE_ROOT: projectRoot
     } as Record<string, string>
   });
 
@@ -109,13 +119,25 @@ export function startMcpSession() {
   };
 }
 
-function getWorkspaceRoot() {
-  const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
-  if (!workspaceFolder) {
-    throw new Error('Open the WMS DevTools workspace before using @wms.');
-  }
+/** The folder that contains mcp-server/ — identified by name heuristic. */
+function getExtensionRoot(folders: readonly vscode.WorkspaceFolder[]): string {
+  const match = folders.find((f) =>
+    f.name.toLowerCase().includes('wms-devtools') ||
+    f.name.toLowerCase().includes('wms-chat')
+  );
+  return match?.uri.fsPath ?? folders[0].uri.fsPath;
+}
 
-  return workspaceFolder.uri.fsPath;
+/**
+ * The SSD project root — where Database/ and .mdl.yaml files live.
+ * In a multi-root workspace this is the folder that is NOT the extension root.
+ * Falls back to the extension root when there is only one folder open.
+ */
+function getSsdProjectRoot(folders: readonly vscode.WorkspaceFolder[]): string {
+  if (folders.length === 1) return folders[0].uri.fsPath;
+  const extensionRoot = getExtensionRoot(folders);
+  const other = folders.find((f) => f.uri.fsPath !== extensionRoot);
+  return other?.uri.fsPath ?? extensionRoot;
 }
 
 function parseToolResponse(response: unknown) {

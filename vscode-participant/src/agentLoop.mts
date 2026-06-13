@@ -191,7 +191,7 @@ async function runApiService(input: Parameters<typeof runWmsAgentLoop>[0]): Prom
     transitionTo({ phase: 'idle' }, input.log);
 
     if (swaggerPort !== undefined) {
-      const swaggerUrl = `http://localhost:${swaggerPort}/swagger`;
+      const swaggerUrl = `http://localhost:${swaggerPort}/swagger/index.html`;
       input.stream.markdown(
         `\n✅ **API service is running on port ${swaggerPort}.**\n\n` +
         `Opening Swagger UI at [${swaggerUrl}](${swaggerUrl})…`
@@ -203,7 +203,7 @@ async function runApiService(input: Parameters<typeof runWmsAgentLoop>[0]): Prom
     input.stream.markdown(
       '\n⚠️ **Service started but Swagger did not respond within 30 seconds.**\n\n' +
       'The build may still be running. Once it finishes, open Swagger manually:\n\n' +
-      '`Ctrl+Shift+P` → **Simple Browser: Show** → `http://localhost:5000/swagger`\n\n' +
+      '`Ctrl+Shift+P` → **Simple Browser: Show** → `http://localhost:5000/swagger/index.html`\n\n' +
       'Or check the **SQL Service Designer** Output channel for the actual port.'
     );
     return '';
@@ -362,6 +362,26 @@ async function runToolLoop(input: Parameters<typeof runWmsAgentLoop>[0]): Promis
       if (toolResults.some((entry) => isLikelyIncompleteToolResult(entry.result))) {
         emitActivity(input, 'I still need a little more context, so I am taking another pass.');
         continue;
+      }
+
+      // Successful create → transition to awaitingServiceStartConfirmation.
+      const successfulCreate = toolResults.find((entry) =>
+        entry.name === 'create_api_from_sql_object'
+        && !isToolFailure(entry.result)
+        && Boolean((entry.result as any)?.ok)
+      );
+      if (successfulCreate) {
+        const result = successfulCreate.result as Record<string, unknown>;
+        const plan = result.plan && typeof result.plan === 'object' ? result.plan as Record<string, unknown> : {};
+        const schema = String((successfulCreate.input as any)?.schema ?? 'dbo');
+        const name = String((successfulCreate.input as any)?.name ?? '');
+        const requestName = typeof plan.apiName === 'string' ? plan.apiName : name;
+        transitionTo({ phase: 'awaitingServiceStartConfirmation', apiName: requestName }, input.log);
+        input.stream.markdown(
+          'The API files were created successfully.\n\n' +
+          'Would you like me to start the API service and open Swagger? Reply **yes** or **no**.'
+        );
+        return `Done - API files written for **${schema}.${name}**.`;
       }
 
       // Successful plan → transition to awaitingFileWriteConfirmation.
