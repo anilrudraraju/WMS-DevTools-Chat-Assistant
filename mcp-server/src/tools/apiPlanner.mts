@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { BridgeClient } from '../ipc/bridgeClient.mts';
 import { isToolError } from '../errors.mts';
-import { readWorkspaceFiles } from './fileSystem.mts';
+import { IGNORED_DIRS, readWorkspaceFiles } from './fileSystem.mts';
 import { listStoredProcedures, listTablesAndViews } from './introspection.mts';
 import {
   mapSqlTypeToSsd,
@@ -234,30 +234,34 @@ async function readSqlObjectFromWorkspace(
   schema: string,
   name: string
 ): Promise<SqlObjectLike | undefined> {
-  const databaseRoot = path.join(workspaceRoot, 'Database');
-  const tables = await readTablesFromWorkspace(databaseRoot);
-  if (sqlObjectType === 'table') {
-    const table = tables.find((candidate) => same(candidate.name, name) && same(candidate.schema, schema));
-    return table
-      ? {
+  const databaseRoots = await findDatabaseRoots(workspaceRoot);
+  for (const databaseRoot of databaseRoots) {
+    const tables = await readTablesFromWorkspace(databaseRoot);
+    if (sqlObjectType === 'table') {
+      const table = tables.find((candidate) => same(candidate.name, name) && same(candidate.schema, schema));
+      if (table) {
+        return {
           ...table,
           source: 'workspace',
           fallbackWarnings: ['Live DB introspection is unavailable, so this plan was inferred from SQL Service Designer table YAML files.']
-        }
-      : undefined;
-  }
+        };
+      }
+      continue;
+    }
 
-  const view = await readViewFromWorkspace(databaseRoot, schema, name, tables);
-  return view
-    ? {
+    const view = await readViewFromWorkspace(databaseRoot, schema, name, tables);
+    if (view) {
+      return {
         ...view,
         source: 'workspace',
         fallbackWarnings: [
           'Live DB introspection was skipped because a matching workspace YAML definition was found.',
           'This plan is inferred from the SQL Service Designer changelog YAML files and should match the checked-in view definition.'
         ]
-      }
-    : undefined;
+      };
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -496,6 +500,32 @@ async function findFiles(root: string, predicate: (filePath: string) => boolean)
   return files;
 }
 
+async function findDatabaseRoots(workspaceRoot: string): Promise<string[]> {
+  const roots: string[] = [];
+  let entries;
+  try {
+    entries = await fs.readdir(workspaceRoot, { withFileTypes: true });
+  } catch (error) {
+    if ((error as { code?: string }).code === 'ENOENT') return [];
+    throw error;
+  }
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    if (IGNORED_DIRS.has(entry.name)) continue;
+
+    const fullPath = path.join(workspaceRoot, entry.name);
+    if (entry.name === 'Database') {
+      roots.push(fullPath);
+      continue;
+    }
+
+    roots.push(...await findDatabaseRoots(fullPath));
+  }
+
+  return roots;
+}
+
 function matchScalar(content: string, pattern: RegExp): string | undefined {
   return content.match(pattern)?.[1]?.trim().replace(/^["']|["']$/g, '');
 }
@@ -534,25 +564,27 @@ async function readStoredProcedureFromWorkspace(
   schema: string,
   name: string
 ): Promise<StoredProcedureLike | undefined> {
-  const databaseRoot = path.join(workspaceRoot, 'Database');
-  const procedureFiles = await findFiles(databaseRoot, (filePath) =>
-    filePath.replaceAll(path.sep, '/').includes('/Structure/Programmability/Stored Procedures/')
-    && filePath.endsWith('.sql')
-    && !filePath.replaceAll(path.sep, '/').includes('/Changesets/')
-  );
+  const databaseRoots = await findDatabaseRoots(workspaceRoot);
+  for (const databaseRoot of databaseRoots) {
+    const procedureFiles = await findFiles(databaseRoot, (filePath) =>
+      filePath.replaceAll(path.sep, '/').includes('/Structure/Programmability/Stored Procedures/')
+      && filePath.endsWith('.sql')
+      && !filePath.replaceAll(path.sep, '/').includes('/Changesets/')
+    );
 
-  for (const filePath of procedureFiles) {
-    const content = await fs.readFile(filePath, 'utf8');
-    const procedure = parseStoredProcedureSql(content);
-    if (!procedure || !same(procedure.schema, schema) || !same(procedure.name, name)) continue;
-    return {
-      ...procedure,
-      source: 'workspace',
-      fallbackWarnings: [
-        'Live DB introspection was skipped because a matching workspace SQL definition was found.',
-        'This plan is inferred from the checked-in stored procedure SQL file and should match the workspace definition.'
-      ]
-    };
+    for (const filePath of procedureFiles) {
+      const content = await fs.readFile(filePath, 'utf8');
+      const procedure = parseStoredProcedureSql(content);
+      if (!procedure || !same(procedure.schema, schema) || !same(procedure.name, name)) continue;
+      return {
+        ...procedure,
+        source: 'workspace',
+        fallbackWarnings: [
+          'Live DB introspection was skipped because a matching workspace SQL definition was found.',
+          'This plan is inferred from the checked-in stored procedure SQL file and should match the workspace definition.'
+        ]
+      };
+    }
   }
 
   return undefined;

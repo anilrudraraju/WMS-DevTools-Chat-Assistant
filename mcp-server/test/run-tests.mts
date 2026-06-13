@@ -315,6 +315,73 @@ test('planApiFromSqlObject prefers workspace YAML for exact view mapping', async
   ]);
 });
 
+test('planApiFromSqlObject finds nested Database folders inside a workspace sample', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wms-nested-db-'));
+  const databaseRoot = path.join(root, 'MixedVerbsCRUD', 'Database', 'SampleDB');
+  const tableDir = path.join(databaseRoot, 'Structure', 'Tables');
+  const viewDir = path.join(databaseRoot, 'Structure', 'Views', 'Create');
+  await fs.mkdir(tableDir, { recursive: true });
+  await fs.mkdir(viewDir, { recursive: true });
+
+  await fs.writeFile(path.join(tableDir, 'Users.yaml'), [
+    'databaseChangeLog:',
+    '- changeSet:',
+    '    id: users-table',
+    '    author: test',
+    '    changes:',
+    '    - createTable:',
+    '        tableName: Users',
+    '        schemaName: dbo',
+    '        columns:',
+    '        - column:',
+    '            name: Id',
+    '            type: int',
+    '            constraints:',
+    '              primaryKey: true',
+    '              nullable: false',
+    '        - column:',
+    '            name: Name',
+    '            type: nvarchar(100)',
+    '            constraints:',
+    '              nullable: false'
+  ].join('\n'));
+
+  await fs.writeFile(path.join(viewDir, 'vw_NestedUsers.yaml'), [
+    'databaseChangeLog:',
+    '- changeSet:',
+    '    id: nested-users-view',
+    '    author: test',
+    '    changes:',
+    '    - createView:',
+    '        schemaName: dbo',
+    '        selectQuery: "SELECT u.Id AS UserId, u.Name AS UserName FROM Users u"',
+    '        viewName: vw_NestedUsers'
+  ].join('\n'));
+
+  const bridge = {
+    async waitUntilReady() { return true; },
+    async execute(command: string) {
+      if (command === 'mssql.getConnections') return [];
+      return [];
+    }
+  };
+
+  const result = await planApiFromSqlObject(root, bridge, {
+    sqlObjectType: 'view',
+    schema: 'dbo',
+    name: 'vw_NestedUsers'
+  }) as any;
+
+  assert.equal(result.plan.source, 'workspace');
+  assert.equal(result.plan.route, '/api/nested-users');
+  assert.deepEqual(result.typeMapping.map((entry: any) => [entry.sqlField, entry.sqlType, entry.ssdType]), [
+    ['UserId', 'int', 'int'],
+    ['UserName', 'string', 'string']
+  ]);
+  assert.match(result.plan.filesToCreate[0].preview, /displayName: ""/);
+  assert.equal(result.plan.steps[0], 'Matched workspace definition for dbo.vw_NestedUsers.');
+});
+
 test('planApiFromSqlObject maps aggregate salary columns as decimal', async () => {
   const root = path.resolve(process.cwd(), '..');
   const bridge = {

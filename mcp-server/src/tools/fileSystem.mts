@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 const SSD_EXTENSIONS = ['.mdl.yaml', '.cmd.yaml', '.qry.yaml', '.ctl.yaml'];
-const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'out']);
+export const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'out']);
 
 export interface ReadWorkspaceFilesInput {
   pattern?: string;
