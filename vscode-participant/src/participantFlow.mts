@@ -82,3 +82,8 @@ export function isLikelyCreateApiRequest(prompt: string): boolean {
 export function isLikelyPlanApiRequest(prompt: string): boolean {
   return /\bplan\b.{0,30}\b(api|endpoint|controller|swagger)\b/i.test(prompt);
 }
+
+export function buildServiceStartPrompt(apiName: string): string {
+  return `The API files for **${apiName}** are written and ready.\n\n` +
+    'Would you like me to start the API service and open Swagger? Reply **yes** or **no**.';
+}

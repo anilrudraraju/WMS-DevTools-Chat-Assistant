@@ -5,6 +5,7 @@ import {
   isDirectServiceStartRequest,
   isLikelyCreateApiRequest,
   isLikelyPlanApiRequest,
+  buildServiceStartPrompt,
   reduceParticipantState
 } from '../src/participantFlow.mts';
 
@@ -40,6 +41,11 @@ test('create API for a view shows preview, asks for write, then asks to start Sw
 
   const afterWrite = reduceParticipantState(afterYes, { type: 'writeSucceeded', apiName: 'ActiveUsersWithOrders' });
   assert.deepEqual(afterWrite, { phase: 'awaitingServiceStartConfirmation', apiName: 'ActiveUsersWithOrders' });
+  assert.equal(buildServiceStartPrompt('ActiveUsersWithOrders'), [
+    'The API files for **ActiveUsersWithOrders** are written and ready.',
+    '',
+    'Would you like me to start the API service and open Swagger? Reply **yes** or **no**.'
+  ].join('\n'));
 
   const afterServiceYes = reduceParticipantState(afterWrite, { type: 'serviceStartConfirmed' });
   assert.deepEqual(afterServiceYes, { phase: 'serviceStarting' });
@@ -60,6 +66,11 @@ test('create API for a table shows preview, asks for write, then asks to start S
 
   const afterWrite = reduceParticipantState(afterYes, { type: 'writeSucceeded', apiName: 'Users' });
   assert.deepEqual(afterWrite, { phase: 'awaitingServiceStartConfirmation', apiName: 'Users' });
+  assert.equal(buildServiceStartPrompt('Users'), [
+    'The API files for **Users** are written and ready.',
+    '',
+    'Would you like me to start the API service and open Swagger? Reply **yes** or **no**.'
+  ].join('\n'));
 });
 
 test('declining create write returns the conversation to idle', () => {

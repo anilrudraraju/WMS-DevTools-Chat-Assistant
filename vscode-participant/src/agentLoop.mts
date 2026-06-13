@@ -9,6 +9,7 @@ import {
   isLikelyCreateApiRequest,
   isLikelyPlanApiRequest,
   isNegation,
+  buildServiceStartPrompt,
   reduceParticipantState
 } from './participantFlow.mjs';
 
@@ -818,11 +819,6 @@ function buildToolStatusMessage(
               : toolName === 'write_yaml_file'
                 ? `Done — ${(toolInput as any)?.path ?? 'file'} written.`
                 : `Okay, ${toolName} came back with what I needed.`;
-}
-
-function buildServiceStartPrompt(apiName: string) {
-  return `The API files for **${apiName}** are written and ready.\n\n` +
-    'Would you like me to start the API service and open Swagger? Reply **yes** or **no**.';
 }
 
 function isToolFailure(result: unknown) {
