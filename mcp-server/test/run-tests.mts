@@ -243,6 +243,67 @@ test('planApiFromSqlObject creates a read-only view API plan with type mappings'
   assert.match(result.plan.filesToCreate[0].preview, /maxLength: 100/);
 });
 
+test('planApiFromSqlObject creates a read-only table API plan with type mappings', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wms-api-plan-table-'));
+  const bridge = fakeBridge({
+    tableRows: [
+      {
+        schema_name: 'dbo',
+        table_name: 'Users',
+        type_desc: 'USER_TABLE',
+        column_name: 'Id',
+        column_type: 'int',
+        max_length: 4,
+        precision: 10,
+        scale: 0,
+        is_nullable: false,
+        is_primary_key: true
+      },
+      {
+        schema_name: 'dbo',
+        table_name: 'Users',
+        type_desc: 'USER_TABLE',
+        column_name: 'Name',
+        column_type: 'nvarchar',
+        max_length: 100,
+        precision: 0,
+        scale: 0,
+        is_nullable: false
+      },
+      {
+        schema_name: 'dbo',
+        table_name: 'Users',
+        type_desc: 'USER_TABLE',
+        column_name: 'Email',
+        column_type: 'nvarchar',
+        max_length: 100,
+        precision: 0,
+        scale: 0,
+        is_nullable: false
+      }
+    ]
+  });
+
+  const result = await planApiFromSqlObject(root, bridge, {
+    sqlObjectType: 'table',
+    schema: 'dbo',
+    name: 'Users',
+    route: '/api/users'
+  }) as any;
+
+  assert.equal(result.plan.apiName, 'Users');
+  assert.equal(result.plan.route, '/api/users');
+  assert.equal(result.plan.method, 'GET');
+  assert.deepEqual(result.typeMapping.map((entry: any) => [entry.sqlField, entry.ssdType]), [
+    ['Id', 'int'],
+    ['Name', 'string'],
+    ['Email', 'string']
+  ]);
+  assert.match(result.plan.filesToCreate[0].preview, /type: table/);
+  assert.match(result.plan.filesToCreate[0].preview, /name: Users/);
+  assert.match(result.plan.filesToCreate[0].preview, /Id:\n    type: int/);
+});
+
 test('planApiFromSqlObject falls back to Database YAML when live DB is unavailable', async () => {
   const root = path.resolve(process.cwd(), '..');
   const bridge = {
@@ -457,7 +518,7 @@ test('planApiFromSqlObject falls back to workspace stored procedure SQL when the
   assert.match(result.warnings.join(' '), /workspace SQL definition/i);
 });
 
-test('createApiFromSqlObject previews and writes table API files with confirmation', async () => {
+test('createApiFromSqlObject previews and writes view API files with confirmation', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wms-api-write-'));
   const bridge = fakeBridge({
     tableRows: [
@@ -510,6 +571,72 @@ test('createApiFromSqlObject previews and writes table API files with confirmati
   assert.match(modelContent, /displayName: ""/);
   assert.match(modelContent, /dbSource:/);
   assert.match(modelContent, /userId:\n    type: int\n    description: ""\n    dbName: userId\n    isKey: true/);
+  assert.match(controllerContent, /type: web/);
+});
+
+test('createApiFromSqlObject previews and writes table API files with confirmation', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'wms-api-write-table-'));
+  const bridge = fakeBridge({
+    tableRows: [
+      {
+        schema_name: 'dbo',
+        table_name: 'Users',
+        type_desc: 'USER_TABLE',
+        column_name: 'Id',
+        column_type: 'int',
+        max_length: 4,
+        precision: 10,
+        scale: 0,
+        is_nullable: false,
+        is_primary_key: true
+      },
+      {
+        schema_name: 'dbo',
+        table_name: 'Users',
+        type_desc: 'USER_TABLE',
+        column_name: 'Name',
+        column_type: 'nvarchar',
+        max_length: 100,
+        precision: 0,
+        scale: 0,
+        is_nullable: false
+      }
+    ]
+  });
+  const registry = createToolRegistry({ workspaceRoot: root, bridge });
+
+  const preview = await registry.callTool('create_api_from_sql_object', {
+    sqlObjectType: 'table',
+    schema: 'dbo',
+    name: 'Users'
+  }) as any;
+
+  assert.equal(preview.preview, true);
+  assert.match(preview.message, /Preview ready/i);
+  assert.equal(preview.files.length, 4);
+
+  const written = await registry.callTool('create_api_from_sql_object', {
+    sqlObjectType: 'table',
+    schema: 'dbo',
+    name: 'Users',
+    confirmed: true,
+  }) as any;
+
+  assert.equal(written.ok, true);
+  assert.deepEqual(written.writtenFiles.sort(), [
+    path.join('MixedVerbsCRUD', 'controller', 'UsersController.ctl.yaml').replaceAll(path.sep, '/'),
+    path.join('MixedVerbsCRUD', 'models', 'Users.mdl.yaml').replaceAll(path.sep, '/'),
+    path.join('MixedVerbsCRUD', 'query', 'GetUsers.qry.yaml').replaceAll(path.sep, '/'),
+    path.join('MixedVerbsCRUD', 'tests', 'GetUsers.http').replaceAll(path.sep, '/')
+  ].sort());
+  assert.ok(await fs.stat(path.join(root, 'MixedVerbsCRUD', 'models', 'Users.mdl.yaml')));
+  assert.ok(await fs.stat(path.join(root, 'MixedVerbsCRUD', 'query', 'GetUsers.qry.yaml')));
+  assert.ok(await fs.stat(path.join(root, 'MixedVerbsCRUD', 'controller', 'UsersController.ctl.yaml')));
+  assert.ok(await fs.stat(path.join(root, 'MixedVerbsCRUD', 'tests', 'GetUsers.http')));
+  const modelContent = await fs.readFile(path.join(root, 'MixedVerbsCRUD', 'models', 'Users.mdl.yaml'), 'utf8');
+  const controllerContent = await fs.readFile(path.join(root, 'MixedVerbsCRUD', 'controller', 'UsersController.ctl.yaml'), 'utf8');
+  assert.match(modelContent, /type: table/);
+  assert.match(modelContent, /name: Users/);
   assert.match(controllerContent, /type: web/);
 });
 

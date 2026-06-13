@@ -1,5 +1,16 @@
 import * as vscode from 'vscode';
 import { type McpToolDefinition, startMcpSession } from './mcpClient.mjs';
+import {
+  type PendingApiWriteRequest,
+  type ParticipantState,
+  initialParticipantState,
+  isConfirmation,
+  isDirectServiceStartRequest,
+  isLikelyCreateApiRequest,
+  isLikelyPlanApiRequest,
+  isNegation,
+  reduceParticipantState
+} from './participantFlow.mjs';
 
 const MAX_TOOL_ROUNDS = 6;
 
@@ -9,24 +20,9 @@ const MAX_TOOL_ROUNDS = 6;
 // All mutable cross-turn state lives here — nowhere else in this file.
 // Each turn reads the current phase, acts on it, and transitions explicitly.
 
-interface PendingApiWriteRequest {
-  sqlObjectType: string;
-  schema: string;
-  name: string;
-  apiName?: string;
-  route?: string;
-  method?: string;
-}
+let conversationState: ParticipantState = initialParticipantState();
 
-type ConversationState =
-  | { phase: 'idle' }
-  | { phase: 'awaitingFileWriteConfirmation'; request: PendingApiWriteRequest }
-  | { phase: 'awaitingServiceStartConfirmation'; apiName: string }
-  | { phase: 'serviceStarting' };
-
-let conversationState: ConversationState = { phase: 'idle' };
-
-function transitionTo(next: ConversationState, log: (m: string) => void) {
+function transitionTo(next: ParticipantState, log: (m: string) => void) {
   log(`state: ${conversationState.phase} → ${next.phase}`);
   conversationState = next;
 }
@@ -34,34 +30,6 @@ function transitionTo(next: ConversationState, log: (m: string) => void) {
 // ---------------------------------------------------------------------------
 // Intent detection
 // ---------------------------------------------------------------------------
-
-function isConfirmation(prompt: string): boolean {
-  const lower = prompt.trim().toLowerCase();
-  return [
-    'yes', 'y', 'yes please', 'go ahead', 'do it',
-    'start it', 'run it', 'start', 'run', 'ok', 'okay',
-    'sure', 'yep', 'yup', 'absolutely', 'please do'
-  ].some((phrase) => lower === phrase || lower.startsWith(phrase + ' '));
-}
-
-function isNegation(prompt: string): boolean {
-  const lower = prompt.trim().toLowerCase();
-  return /^(no|nope|nah|cancel|skip|not now|don't|dont)\b/.test(lower);
-}
-
-/** Matches explicit requests to start/run the API service or open Swagger. */
-function isDirectServiceStartRequest(prompt: string): boolean {
-  return /\b(start|run|launch|open|show)\b.{0,40}\b(api service|service|swagger|swaggerui)\b/i.test(prompt)
-    || /\b(swagger|api service)\b.{0,20}\b(start|run|launch|open|show)\b/i.test(prompt);
-}
-
-function isLikelyCreateApiRequest(prompt: string): boolean {
-  return /\bcreate\b.{0,30}\b(api|endpoint|controller|swagger)\b/i.test(prompt);
-}
-
-function isLikelyPlanApiRequest(prompt: string): boolean {
-  return /\bplan\b.{0,30}\b(api|endpoint|controller|swagger)\b/i.test(prompt);
-}
 
 // ---------------------------------------------------------------------------
 // Main agent loop
@@ -81,12 +49,12 @@ export async function runWmsAgentLoop(input: {
     const { apiName } = conversationState;
 
     if (isConfirmation(input.prompt)) {
-      transitionTo({ phase: 'serviceStarting' }, input.log);
+      transitionTo(reduceParticipantState(conversationState, { type: 'serviceStartConfirmed' }), input.log);
       return runApiService(input);
     }
 
     if (isNegation(input.prompt)) {
-      transitionTo({ phase: 'idle' }, input.log);
+      transitionTo(reduceParticipantState(conversationState, { type: 'serviceStartDeclined' }), input.log);
       input.stream.markdown(
         'No problem — the files are written whenever you\'re ready.\n\n' +
         'You can start the service manually: `Ctrl+Shift+P` → **Run API Service**.'
@@ -107,12 +75,12 @@ export async function runWmsAgentLoop(input: {
     const { request } = conversationState;
 
     if (isConfirmation(input.prompt)) {
-      transitionTo({ phase: 'idle' }, input.log);
+      transitionTo(reduceParticipantState(conversationState, { type: 'writeConfirmed' }), input.log);
       return writeApiFiles(input, request);
     }
 
     if (isNegation(input.prompt)) {
-      transitionTo({ phase: 'idle' }, input.log);
+      transitionTo(reduceParticipantState(conversationState, { type: 'writeDeclined' }), input.log);
       input.stream.markdown('Okay — no files written. Let me know when you\'re ready.');
       return '';
     }
@@ -126,7 +94,7 @@ export async function runWmsAgentLoop(input: {
 
   // ── Direct service-start request (phase: idle) ────────────────────────────
   if (isDirectServiceStartRequest(input.prompt)) {
-    transitionTo({ phase: 'serviceStarting' }, input.log);
+    transitionTo(reduceParticipantState(conversationState, { type: 'serviceStartConfirmed' }), input.log);
     return runApiService(input);
   }
 
@@ -154,7 +122,7 @@ async function writeApiFiles(
     emitToolResultPreview(input, 'create_api_from_sql_object', result);
 
     if (failed) {
-      transitionTo({ phase: 'idle' }, input.log);
+      transitionTo(reduceParticipantState(conversationState, { type: 'writeFailed' }), input.log);
       input.stream.markdown('I could not write the files.');
       return 'I could not write the files.';
     }
@@ -162,7 +130,10 @@ async function writeApiFiles(
     const text = `Done — API files written for **${request.schema}.${request.name}**.`;
     input.stream.markdown(text);
 
-    transitionTo({ phase: 'awaitingServiceStartConfirmation', apiName: request.apiName ?? request.name }, input.log);
+    transitionTo(reduceParticipantState(conversationState, {
+      type: 'writeSucceeded',
+      apiName: request.apiName ?? request.name
+    }), input.log);
     input.stream.markdown(
       '\n\n---\n**Files written successfully.**\n\n' +
       'Would you like me to start the API service and open Swagger? Reply **yes** or **no**.'
@@ -192,7 +163,7 @@ async function runApiService(input: Parameters<typeof runWmsAgentLoop>[0]): Prom
     const CANDIDATE_PORTS = [5000, 5001, 8080];
     const swaggerPort = await detectSwaggerPort(CANDIDATE_PORTS, 30_000);
 
-    transitionTo({ phase: 'idle' }, input.log);
+    transitionTo(reduceParticipantState(conversationState, { type: 'serviceStarted' }), input.log);
 
     if (swaggerPort !== undefined) {
       const swaggerUrl = `http://localhost:${swaggerPort}/swagger/index.html`;
@@ -212,7 +183,7 @@ async function runApiService(input: Parameters<typeof runWmsAgentLoop>[0]): Prom
     );
     return '';
   } catch (error) {
-    transitionTo({ phase: 'idle' }, input.log);
+    transitionTo(reduceParticipantState(conversationState, { type: 'serviceStartFailed' }), input.log);
     input.stream.markdown(
       '\n❌ **Could not start the API service.**\n\n' +
       `Error: ${error instanceof Error ? error.message : String(error)}\n\n` +
@@ -388,7 +359,10 @@ async function runToolLoop(input: Parameters<typeof runWmsAgentLoop>[0]): Promis
         const schema = String((successfulCreate.input as any)?.schema ?? 'dbo');
         const name = String((successfulCreate.input as any)?.name ?? '');
         const requestName = typeof plan.apiName === 'string' ? plan.apiName : name;
-        transitionTo({ phase: 'awaitingServiceStartConfirmation', apiName: requestName }, input.log);
+        transitionTo(reduceParticipantState(conversationState, {
+          type: 'writeSucceeded',
+          apiName: requestName
+        }), input.log);
         input.stream.markdown(
           'The API files were created successfully.\n\n' +
           'Would you like me to start the API service and open Swagger? Reply **yes** or **no**.'
@@ -414,7 +388,10 @@ async function runToolLoop(input: Parameters<typeof runWmsAgentLoop>[0]): Promis
           route: typeof plan?.route === 'string' ? plan.route : undefined,
           method: typeof plan?.method === 'string' ? plan.method : undefined
         };
-        transitionTo({ phase: 'awaitingFileWriteConfirmation', request }, input.log);
+        transitionTo(reduceParticipantState(conversationState, {
+          type: 'createPreviewShown',
+          request
+        }), input.log);
         const previewText = renderCreateApiPreviewResponse(successfulCreatePreview.result);
         input.stream.markdown(previewText);
         return previewText;
@@ -439,7 +416,10 @@ async function runToolLoop(input: Parameters<typeof runWmsAgentLoop>[0]): Promis
             route: typeof plan.route === 'string' ? plan.route : undefined,
             method: typeof plan.method === 'string' ? plan.method : undefined
           };
-          transitionTo({ phase: 'awaitingFileWriteConfirmation', request }, input.log);
+          transitionTo(reduceParticipantState(conversationState, {
+            type: 'createPreviewShown',
+            request
+          }), input.log);
           const previewText = renderCreateApiPreviewResponse(successfulPlan.result);
           input.stream.markdown(previewText);
           return previewText;

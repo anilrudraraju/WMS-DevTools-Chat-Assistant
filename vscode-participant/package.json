@@ -6,7 +6,8 @@
   "main": "./out/extension.mjs",
   "scripts": {
     "build": "tsc -p .",
-    "watch": "tsc -watch -p ."
+    "watch": "tsc -watch -p .",
+    "test": "node --experimental-strip-types test/participant-flow-tests.mts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0"
