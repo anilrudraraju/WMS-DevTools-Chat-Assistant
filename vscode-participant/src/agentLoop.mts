@@ -127,17 +127,13 @@ async function writeApiFiles(
       return 'I could not write the files.';
     }
 
-    const text = `Done — API files written for **${request.schema}.${request.name}**.`;
-    input.stream.markdown(text);
-
     transitionTo(reduceParticipantState(conversationState, {
       type: 'writeSucceeded',
       apiName: request.apiName ?? request.name
     }), input.log);
-    input.stream.markdown(
-      '\n\n---\n**Files written successfully.**\n\n' +
-      'Would you like me to start the API service and open Swagger? Reply **yes** or **no**.'
-    );
+    const followUp = buildServiceStartPrompt(request.apiName ?? request.name);
+    const text = `Done — API files written for **${request.schema}.${request.name}**.\n\n${followUp}`;
+    input.stream.markdown(text);
     return text;
   } finally {
     session.dispose();
@@ -363,11 +359,10 @@ async function runToolLoop(input: Parameters<typeof runWmsAgentLoop>[0]): Promis
           type: 'writeSucceeded',
           apiName: requestName
         }), input.log);
-        input.stream.markdown(
-          'The API files were created successfully.\n\n' +
-          'Would you like me to start the API service and open Swagger? Reply **yes** or **no**.'
-        );
-        return `Done - API files written for **${schema}.${name}**.`;
+        const followUp = buildServiceStartPrompt(requestName);
+        const text = `Done - API files written for **${schema}.${name}**.\n\n${followUp}`;
+        input.stream.markdown(text);
+        return text;
       }
 
       // Successful create preview → ask for confirmation before writing.
@@ -823,6 +818,11 @@ function buildToolStatusMessage(
               : toolName === 'write_yaml_file'
                 ? `Done — ${(toolInput as any)?.path ?? 'file'} written.`
                 : `Okay, ${toolName} came back with what I needed.`;
+}
+
+function buildServiceStartPrompt(apiName: string) {
+  return `The API files for **${apiName}** are written and ready.\n\n` +
+    'Would you like me to start the API service and open Swagger? Reply **yes** or **no**.';
 }
 
 function isToolFailure(result: unknown) {
