@@ -9,8 +9,18 @@ const MAX_TOOL_ROUNDS = 6;
 // All mutable cross-turn state lives here — nowhere else in this file.
 // Each turn reads the current phase, acts on it, and transitions explicitly.
 
+interface PendingApiWriteRequest {
+  sqlObjectType: string;
+  schema: string;
+  name: string;
+  apiName?: string;
+  route?: string;
+  method?: string;
+}
+
 type ConversationState =
   | { phase: 'idle' }
+  | { phase: 'awaitingFileWriteConfirmation'; request: PendingApiWriteRequest }
   | { phase: 'awaitingServiceStartConfirmation'; apiName: string }
   | { phase: 'serviceStarting' };
 
@@ -43,6 +53,14 @@ function isNegation(prompt: string): boolean {
 function isDirectServiceStartRequest(prompt: string): boolean {
   return /\b(start|run|launch|open|show)\b.{0,40}\b(api service|service|swagger|swaggerui)\b/i.test(prompt)
     || /\b(swagger|api service)\b.{0,20}\b(start|run|launch|open|show)\b/i.test(prompt);
+}
+
+function isLikelyCreateApiRequest(prompt: string): boolean {
+  return /\bcreate\b.{0,30}\b(api|endpoint|controller|swagger)\b/i.test(prompt);
+}
+
+function isLikelyPlanApiRequest(prompt: string): boolean {
+  return /\bplan\b.{0,30}\b(api|endpoint|controller|swagger)\b/i.test(prompt);
 }
 
 // ---------------------------------------------------------------------------
@@ -84,6 +102,28 @@ export async function runWmsAgentLoop(input: {
     return '';
   }
 
+  // ── Phase: awaitingFileWriteConfirmation ───────────────────────────────────
+  if (conversationState.phase === 'awaitingFileWriteConfirmation') {
+    const { request } = conversationState;
+
+    if (isConfirmation(input.prompt)) {
+      transitionTo({ phase: 'idle' }, input.log);
+      return writeApiFiles(input, request);
+    }
+
+    if (isNegation(input.prompt)) {
+      transitionTo({ phase: 'idle' }, input.log);
+      input.stream.markdown('Okay — no files written. Let me know when you\'re ready.');
+      return '';
+    }
+
+    input.stream.markdown(
+      `The preview for **${request.schema}.${request.name}** is ready.\n\n` +
+      'Does this look good? Reply **yes** or **no**.'
+    );
+    return '';
+  }
+
   // ── Direct service-start request (phase: idle) ────────────────────────────
   if (isDirectServiceStartRequest(input.prompt)) {
     transitionTo({ phase: 'serviceStarting' }, input.log);
@@ -97,6 +137,41 @@ export async function runWmsAgentLoop(input: {
 // ---------------------------------------------------------------------------
 // Write API files
 // ---------------------------------------------------------------------------
+
+async function writeApiFiles(
+  input: Parameters<typeof runWmsAgentLoop>[0],
+  request: PendingApiWriteRequest
+): Promise<string> {
+  const session = startMcpSession();
+  try {
+    emitActivity(input, `Writing the files you confirmed for ${request.schema}.${request.name}.`);
+    const result = await safeCallTool(() =>
+      session.callTool('create_api_from_sql_object', { ...request, confirmed: true })
+    );
+
+    const failed = isToolFailure(result);
+    emitActivity(input, buildToolStatusMessage('create_api_from_sql_object', request.name, asRecord(request), result, failed));
+    emitToolResultPreview(input, 'create_api_from_sql_object', result);
+
+    if (failed) {
+      transitionTo({ phase: 'idle' }, input.log);
+      input.stream.markdown('I could not write the files.');
+      return 'I could not write the files.';
+    }
+
+    const text = `Done — API files written for **${request.schema}.${request.name}**.`;
+    input.stream.markdown(text);
+
+    transitionTo({ phase: 'awaitingServiceStartConfirmation', apiName: request.apiName ?? request.name }, input.log);
+    input.stream.markdown(
+      '\n\n---\n**Files written successfully.**\n\n' +
+      'Would you like me to start the API service and open Swagger? Reply **yes** or **no**.'
+    );
+    return text;
+  } finally {
+    session.dispose();
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Run API service + poll for Swagger
@@ -168,12 +243,12 @@ async function runToolLoop(input: Parameters<typeof runWmsAgentLoop>[0]): Promis
         '',
         '[TOOL USE RULES]',
         '- You have access to MCP tools. Use them when current database or workspace facts are needed.',
-        '- When the user asks to plan or create an API for a specific named table, view, or stored procedure, call plan_api_from_sql_object DIRECTLY with the sqlObjectType and name. Do NOT call list_tables_and_views or list_stored_procedures first.',
-        '- plan_api_from_sql_object reads checked-in workspace YAML definitions when the live database is unavailable, so it works even without a database connection.',
-        '- plan_api_from_sql_object is preview-only. Show the plan and stop; do not ask to write files after a plan.',
-        '- When the user confirms they want the files written, call create_api_from_sql_object with the same sqlObjectType, schema, and name as the plan, plus confirmed: true. This will write all four files at once.',
+        '- When the user asks to plan an API for a specific named table, view, or stored procedure, call plan_api_from_sql_object directly with the sqlObjectType and name. Do NOT call list_tables_and_views or list_stored_procedures first.',
+        '- plan_api_from_sql_object is preview-only. Show the plan and stop. Do not offer to write YAML files from the plan path.',
+        '- When the user asks to create an API, call create_api_from_sql_object directly. If it returns a preview, show the preview and ask the user if it looks good before writing.',
+        '- After the user confirms the create preview, call create_api_from_sql_object again with confirmed: true and the same sqlObjectType, schema, and name. This writes all four files at once.',
         '- write_yaml_file is for writing a single file only. Use create_api_from_sql_object for full API generation.',
-        '- Never call create_api_from_sql_object or write_yaml_file unless the user has explicitly said yes in this conversation turn.',
+        '- Never call create_api_from_sql_object with confirmed: true or write_yaml_file unless the user has explicitly said yes in this conversation turn.',
         '- Only use list_tables_and_views or list_stored_procedures for DISCOVERY when the user has not named a specific object (e.g. "what views exist?").',
         '- If a tool returns NO_CONNECTION or a bridge/connection error, do NOT give up. For planning a named object, call plan_api_from_sql_object, which falls back to the workspace YAML definition.',
         '- Use read_workspace_files to check existing YAML files before planning new API files.',
@@ -229,6 +304,14 @@ async function runToolLoop(input: Parameters<typeof runWmsAgentLoop>[0]): Promis
         const objectName = toolInput.name;
         const repeatedFailureResult = failedToolSignatures.get(toolSignature);
 
+        if (
+          toolCall.name === 'create_api_from_sql_object'
+          && toolInput.confirmed === true
+          && conversationState.phase !== 'awaitingFileWriteConfirmation'
+        ) {
+          toolInput.confirmed = false;
+        }
+
         const preMessage =
           toolCall.name === 'plan_api_from_sql_object'
             ? `Let me put together an API plan for ${objectName ?? 'that SQL object'}.`
@@ -241,7 +324,7 @@ async function runToolLoop(input: Parameters<typeof runWmsAgentLoop>[0]): Promis
                   : toolCall.name === 'write_workspace_files'
                     ? 'Now I\'ll write those files into your workspace.'
                     : toolCall.name === 'create_api_from_sql_object'
-                      ? `Writing API files for ${objectName ?? 'that SQL object'} to the workspace...`
+                      ? `Preparing an API preview for ${objectName ?? 'that SQL object'}...`
                       : toolCall.name === 'write_yaml_file'
                         ? `Writing ${(toolInput as any)?.path ?? 'file'} to the workspace...`
                         : `Let me call ${toolCall.name} to gather what I need.`;
@@ -311,6 +394,30 @@ async function runToolLoop(input: Parameters<typeof runWmsAgentLoop>[0]): Promis
           'Would you like me to start the API service and open Swagger? Reply **yes** or **no**.'
         );
         return `Done - API files written for **${schema}.${name}**.`;
+      }
+
+      // Successful create preview → ask for confirmation before writing.
+      const successfulCreatePreview = toolResults.find((entry) =>
+        entry.name === 'create_api_from_sql_object'
+        && !isToolFailure(entry.result)
+        && Boolean((entry.result as any)?.preview)
+      );
+      if (successfulCreatePreview) {
+        const plan = (successfulCreatePreview.result as any).plan as Record<string, unknown> | undefined;
+        const schema = String((successfulCreatePreview.input as any)?.schema ?? 'dbo');
+        const name = String((successfulCreatePreview.input as any)?.name ?? '');
+        const request: PendingApiWriteRequest = {
+          sqlObjectType: String((successfulCreatePreview.input as any)?.sqlObjectType ?? ''),
+          schema,
+          name,
+          apiName: typeof plan?.apiName === 'string' ? plan.apiName : undefined,
+          route: typeof plan?.route === 'string' ? plan.route : undefined,
+          method: typeof plan?.method === 'string' ? plan.method : undefined
+        };
+        transitionTo({ phase: 'awaitingFileWriteConfirmation', request }, input.log);
+        const previewText = renderCreateApiPreviewResponse(successfulCreatePreview.result);
+        input.stream.markdown(previewText);
+        return previewText;
       }
 
       // Successful plan → show preview only and stop.
@@ -578,6 +685,47 @@ function renderApiPlanResponse(result: unknown) {
   return parts.join('\n');
 }
 
+function renderCreateApiPreviewResponse(result: unknown) {
+  const record = result && typeof result === 'object' ? result as Record<string, unknown> : {};
+  const plan = record.plan && typeof record.plan === 'object' ? record.plan as Record<string, unknown> : {};
+  const warnings = Array.isArray(record.warnings) ? record.warnings : [];
+  const questions = Array.isArray(record.questions) ? record.questions : [];
+  const parts: string[] = [];
+
+  parts.push('Here is the API preview.');
+
+  const summary = [
+    typeof plan.apiName === 'string' ? `- API: ${plan.apiName}` : undefined,
+    typeof plan.route === 'string' ? `- Route: ${plan.route}` : undefined,
+    typeof plan.method === 'string' ? `- Method: ${plan.method}` : undefined,
+    typeof plan.sqlObject === 'string' ? `- SQL object: ${plan.sqlObject}` : undefined,
+    typeof plan.source === 'string' ? `- Source: ${plan.source}` : undefined
+  ].filter((line): line is string => Boolean(line));
+  if (summary.length > 0) {
+    parts.push('', '**Preview Summary**', ...summary);
+  }
+
+  const filesToCreate = Array.isArray(plan.filesToCreate) ? plan.filesToCreate : [];
+  const filesToUpdate = Array.isArray(plan.filesToUpdate) ? plan.filesToUpdate : [];
+  if (filesToCreate.length > 0) {
+    parts.push('', '**Files To Create**', ...filesToCreate.map((file) => formatPlannedFile(file)));
+  }
+  if (filesToUpdate.length > 0) {
+    parts.push('', '**Files To Update**', ...filesToUpdate.map((file) => formatPlannedFile(file)));
+  }
+
+  if (warnings.length > 0) {
+    parts.push('', '**Warnings**', ...warnings.map((warning) => `- ${String(warning)}`));
+  }
+
+  if (questions.length > 0) {
+    parts.push('', '**Questions**', ...questions.map((question) => `- ${String(question)}`));
+  }
+
+  parts.push('', 'Does this look good?');
+  return parts.join('\n');
+}
+
 function formatPlannedFile(file: unknown) {
   const record = file && typeof file === 'object' ? file as Record<string, unknown> : {};
   const path = typeof record.path === 'string' ? record.path : 'file';
@@ -658,6 +806,9 @@ function buildToolStatusMessage(
   if (failed) {
     const detail = typeof record.message === 'string' ? ` ${record.message}` : '';
     return `That call didn't complete.${detail || ' I\'ll keep going with the context I have.'}`;
+  }
+  if (toolName === 'create_api_from_sql_object' && record.preview) {
+    return `Good - I\'ve got a preview ready for ${objectName ?? 'that SQL object'}.`;
   }
   return toolName === 'plan_api_from_sql_object'
     ? `Good - I've got a plan ready for ${objectName ?? 'that SQL object'}.`
