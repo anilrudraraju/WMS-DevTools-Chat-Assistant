@@ -427,6 +427,24 @@ async function runToolLoop(input: Parameters<typeof runWmsAgentLoop>[0]): Promis
         && Boolean((entry.result as any)?.plan)
       );
       if (successfulPlan) {
+        if (isLikelyCreateApiRequest(input.prompt)) {
+          const plan = (successfulPlan.result as any).plan as Record<string, unknown>;
+          const schema = String((successfulPlan.input as any)?.schema ?? 'dbo');
+          const name = String((successfulPlan.input as any)?.name ?? '');
+          const request: PendingApiWriteRequest = {
+            sqlObjectType: String((successfulPlan.input as any)?.sqlObjectType ?? ''),
+            schema,
+            name,
+            apiName: typeof plan.apiName === 'string' ? plan.apiName : undefined,
+            route: typeof plan.route === 'string' ? plan.route : undefined,
+            method: typeof plan.method === 'string' ? plan.method : undefined
+          };
+          transitionTo({ phase: 'awaitingFileWriteConfirmation', request }, input.log);
+          const previewText = renderCreateApiPreviewResponse(successfulPlan.result);
+          input.stream.markdown(previewText);
+          return previewText;
+        }
+
         const planText = renderApiPlanResponse(successfulPlan.result);
         input.stream.markdown(planText);
         return planText;
