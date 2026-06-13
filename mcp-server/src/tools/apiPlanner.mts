@@ -220,7 +220,7 @@ function buildTableOrViewPlan(sqlObject: SqlObjectLike, workspace: WorkspaceSumm
       filesToUpdate
     },
     typeMapping,
-    questions: input.route ? [] : [`I suggested /api/${route}. Confirm this route before file generation.`],
+    questions: [],
     warnings: [
       ...(sqlObject.fallbackWarnings ?? []),
       ...(method !== 'GET' ? ['Tables and views should use GET query endpoints in Phase 2B.'] : [])
@@ -723,7 +723,7 @@ function buildStoredProcedurePlan(procedure: StoredProcedureLike, workspace: Wor
       filesToUpdate
     },
     typeMapping,
-    questions: input.route ? [] : [`I suggested /api/${route}. Confirm this route before file generation.`],
+    questions: [],
     warnings: [
       ...(procedure.fallbackWarnings ?? []),
       ...warnings

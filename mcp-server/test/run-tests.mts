@@ -232,6 +232,7 @@ test('planApiFromSqlObject creates a read-only view API plan with type mappings'
   assert.equal(result.plan.apiName, 'ActiveUsers');
   assert.equal(result.plan.route, '/api/users');
   assert.equal(result.plan.method, 'GET');
+  assert.deepEqual(result.questions, []);
   assert.deepEqual(result.typeMapping.map((entry: any) => [entry.sqlField, entry.ssdType]), [
     ['userId', 'int'],
     ['username', 'string'],
@@ -294,6 +295,7 @@ test('planApiFromSqlObject creates a read-only table API plan with type mappings
   assert.equal(result.plan.apiName, 'Users');
   assert.equal(result.plan.route, '/api/users');
   assert.equal(result.plan.method, 'GET');
+  assert.deepEqual(result.questions, []);
   assert.deepEqual(result.typeMapping.map((entry: any) => [entry.sqlField, entry.ssdType]), [
     ['Id', 'int'],
     ['Name', 'string'],
@@ -362,6 +364,7 @@ test('planApiFromSqlObject prefers workspace YAML for exact view mapping', async
 
   assert.equal(result.plan.source, 'workspace');
   assert.equal(result.plan.steps[0], 'Matched workspace definition for dbo.vw_ActiveUsersWithOrders.');
+  assert.deepEqual(result.questions, []);
   assert.deepEqual(result.typeMapping.map((entry: any) => [entry.sqlField, entry.sqlType, entry.ssdType]), [
     ['UserId', 'int', 'int'],
     ['UserName', 'nvarchar(100)', 'string'],
@@ -435,6 +438,7 @@ test('planApiFromSqlObject finds nested Database folders inside a workspace samp
 
   assert.equal(result.plan.source, 'workspace');
   assert.equal(result.plan.route, '/api/nested-users');
+  assert.deepEqual(result.questions, []);
   assert.deepEqual(result.typeMapping.map((entry: any) => [entry.sqlField, entry.sqlType, entry.ssdType]), [
     ['UserId', 'int', 'int'],
     ['UserName', 'string', 'string']
