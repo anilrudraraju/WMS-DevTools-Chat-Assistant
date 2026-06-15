@@ -1,0 +1,2 @@
+ALTER TABLE [dbo].[Orders] DROP CONSTRAINT IF EXISTS [CK_Orders_Status];
+ALTER TABLE [dbo].[Orders] ADD CONSTRAINT [CK_Orders_Status] CHECK ([Status]='Refunded' OR [Status]='Cancelled' OR [Status]='Completed' OR [Status]='Shipped' OR [Status]='Processing' OR [Status]='Pending');

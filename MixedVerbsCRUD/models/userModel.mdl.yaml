@@ -1,0 +1,54 @@
+displayName: "userModel"
+description: "User model in service one"
+fields:
+  Id:
+    type: int
+    description: "User ID"
+    dbName: Id
+    isKey: true
+  Name:
+    type: string
+    description: "User name"
+    dbName: Name
+    isKey: false
+  Email:
+    type: string
+    description: "User email"
+    dbName: Email
+    isKey: false
+  Age:
+    type: int
+    description: "User age"
+    dbName: Age
+    isKey: false
+  IsActive:
+    type: bool
+    description: "Is user active"
+    dbName: IsActive
+    isKey: false
+  DepartmentId:
+    type: int
+    description: "Department ID"
+    dbName: DepartmentId
+    isKey: false
+  DepartmentName:
+    type: string
+    description: "Department name"
+    dbName: DepartmentName
+    isKey: false
+  Salary:
+    type: decimal
+    description: "User salary"
+    dbName: Salary
+    isKey: false
+  HireDate:
+    type: DateTime
+    description: "Hire date"
+    dbName: HireDate
+    isKey: false
+  CreatedDate:
+    type: DateTime
+    description: "Record creation date"
+    dbName: CreatedDate
+    isKey: false
+  

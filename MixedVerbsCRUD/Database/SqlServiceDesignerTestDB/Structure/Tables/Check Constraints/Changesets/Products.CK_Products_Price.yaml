@@ -1,0 +1,13 @@
+databaseChangeLog:
+- changeSet:
+    id: 0b511628-3b0a-4f69-beb8-47408ac3b4ee
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runOnChange: true
+    changes:
+    - sqlFile:
+        path: ../Products.CK_Products_Price.sql
+        relativeToChangelogFile: true
+        splitStatements: false
+        stripComments: false
+

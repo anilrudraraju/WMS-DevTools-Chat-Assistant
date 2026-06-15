@@ -1,0 +1,14 @@
+databaseChangeLog:
+- changeSet:
+    id: 2d1b0708-5348-4531-b7e7-c282c92f685d
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    changes:
+    - createSequence:
+        cycle: false
+        incrementBy: 1
+        maxValue: 99999999
+        minValue: 10000
+        schemaName: dbo
+        sequenceName: seq_OrderNumber
+        startValue: 10000

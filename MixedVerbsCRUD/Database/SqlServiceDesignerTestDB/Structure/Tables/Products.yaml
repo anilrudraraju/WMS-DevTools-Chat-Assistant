@@ -1,0 +1,51 @@
+databaseChangeLog:
+- changeSet:
+    id: 42b1e02d-bf70-44a1-9cce-8fa8f72d6166
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    changes:
+    - createTable:
+        columns:
+        - column:
+            autoIncrement: true
+            computed: false
+            constraints:
+              nullable: false
+              primaryKey: true
+              primaryKeyName: PK__Products__3214EC076533B886
+            name: Id
+            type: int
+        - column:
+            computed: false
+            constraints:
+              nullable: false
+            name: Name
+            type: nvarchar(200)
+        - column:
+            computed: false
+            name: Description
+            type: nvarchar(500)
+        - column:
+            computed: false
+            constraints:
+              nullable: false
+            name: Price
+            type: decimal(10, 2)
+        - column:
+            computed: false
+            name: Category
+            type: nvarchar(100)
+        - column:
+            computed: false
+            defaultValue: 'true'
+            defaultValueConstraintName: DF__Products__InStoc__300424B4
+            name: InStock
+            type: bit
+        - column:
+            computed: false
+            defaultValueComputed: getdate()
+            defaultValueConstraintName: DF__Products__Create__30F848ED
+            name: CreatedDate
+            type: datetime
+        schemaName: dbo
+        tableName: Products

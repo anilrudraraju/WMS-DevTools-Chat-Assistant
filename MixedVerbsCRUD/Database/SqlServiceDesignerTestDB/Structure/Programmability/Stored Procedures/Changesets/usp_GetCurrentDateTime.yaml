@@ -1,0 +1,13 @@
+databaseChangeLog:
+- changeSet:
+    id: 34abe7a5-675f-4a4e-8a7a-c7b9cb17f422
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runOnChange: true
+    changes:
+    - sqlFile:
+        path: ../usp_GetCurrentDateTime.sql
+        relativeToChangelogFile: true
+        splitStatements: false
+        stripComments: false
+

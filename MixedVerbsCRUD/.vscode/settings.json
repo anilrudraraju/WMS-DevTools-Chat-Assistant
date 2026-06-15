@@ -1,0 +1,5 @@
+{
+    "files.exclude": {
+        "{.vscode,Database/**/Structure/**/Changesets/}": true
+    }
+}

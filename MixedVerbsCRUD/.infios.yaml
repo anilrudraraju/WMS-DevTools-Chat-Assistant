@@ -1,0 +1,4 @@
+projectName: MixedVerbsCRUD
+infiosExtension: sql-sd
+infiosExtensionVersion: 0.4.0
+databaseName: SqlServiceDesignerTestDB

@@ -1,0 +1,13 @@
+databaseChangeLog:
+- changeSet:
+    id: f2e291ca-e95f-4aef-9b70-cc9b52ed11f3
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runOnChange: true
+    changes:
+    - sqlFile:
+        path: ../DataTypeTest.CK_DataTypeTest_ByteField.sql
+        relativeToChangelogFile: true
+        splitStatements: false
+        stripComments: false
+

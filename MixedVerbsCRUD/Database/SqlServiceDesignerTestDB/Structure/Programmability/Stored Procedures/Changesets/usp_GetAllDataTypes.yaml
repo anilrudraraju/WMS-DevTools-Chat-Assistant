@@ -1,0 +1,13 @@
+databaseChangeLog:
+- changeSet:
+    id: 4f63d7d6-4b5a-4bed-9dd7-95ec0e1ce72e
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runOnChange: true
+    changes:
+    - sqlFile:
+        path: ../usp_GetAllDataTypes.sql
+        relativeToChangelogFile: true
+        splitStatements: false
+        stripComments: false
+

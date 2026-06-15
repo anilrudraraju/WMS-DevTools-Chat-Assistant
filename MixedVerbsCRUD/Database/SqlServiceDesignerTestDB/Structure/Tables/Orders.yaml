@@ -1,0 +1,60 @@
+databaseChangeLog:
+- changeSet:
+    id: 79d5d2bd-591f-4ef6-9ad4-1ce4e3a95b12
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    changes:
+    - createTable:
+        columns:
+        - column:
+            autoIncrement: true
+            computed: false
+            constraints:
+              nullable: false
+              primaryKey: true
+              primaryKeyName: PK__Orders__3214EC0737A7C91A
+            name: Id
+            type: int
+        - column:
+            computed: false
+            constraints:
+              nullable: false
+            name: UserId
+            type: int
+        - column:
+            computed: false
+            constraints:
+              nullable: false
+            name: ProductId
+            type: int
+        - column:
+            computed: false
+            defaultValue: '1'
+            defaultValueConstraintName: DF__Orders__Quantity__33D4B598
+            defaultValueNumeric: 1
+            name: Quantity
+            type: int
+        - column:
+            computed: false
+            name: Amount
+            type: decimal(10, 2)
+        - column:
+            computed: false
+            defaultValueComputed: getdate()
+            defaultValueConstraintName: DF__Orders__OrderDat__34C8D9D1
+            name: OrderDate
+            type: datetime
+        - column:
+            computed: false
+            defaultValueComputed: '''Pending'''
+            defaultValueConstraintName: DF__Orders__Status__35BCFE0A
+            name: Status
+            type: nvarchar(50)
+        - column:
+            computed: false
+            defaultValueComputed: NEXT VALUE FOR [seq_OrderNumber]
+            defaultValueConstraintName: DF__Orders__OrderNum__36B12243
+            name: OrderNumber
+            type: int
+        schemaName: dbo
+        tableName: Orders

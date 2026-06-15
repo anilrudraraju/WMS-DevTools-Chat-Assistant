@@ -1,0 +1,13 @@
+databaseChangeLog:
+- changeSet:
+    id: 858c6435-8537-41cb-ac9a-15801ac4d577
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runOnChange: true
+    changes:
+    - sqlFile:
+        path: ../Users.CK_Users_Salary.sql
+        relativeToChangelogFile: true
+        splitStatements: false
+        stripComments: false
+

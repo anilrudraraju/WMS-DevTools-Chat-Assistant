@@ -1,0 +1,93 @@
+databaseChangeLog:
+- changeSet:
+    id: 79f628d7-552d-4c43-88a0-3d3d9f354fa8
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    changes:
+    - createTable:
+        columns:
+        - column:
+            autoIncrement: true
+            computed: false
+            constraints:
+              nullable: false
+              primaryKey: true
+              primaryKeyName: PK__Users__3214EC071D484BEE
+            name: Id
+            type: int
+        - column:
+            computed: false
+            constraints:
+              nullable: false
+            name: Name
+            type: nvarchar(100)
+        - column:
+            computed: false
+            constraints:
+              nullable: false
+            name: Email
+            type: nvarchar(100)
+        - column:
+            computed: false
+            name: Age
+            type: int
+        - column:
+            computed: false
+            defaultValue: 'true'
+            defaultValueConstraintName: DF__Users__IsActive__2B3F6F97
+            name: IsActive
+            type: bit
+        - column:
+            computed: false
+            name: DepartmentId
+            type: int
+        - column:
+            computed: false
+            name: Salary
+            type: decimal(10, 2)
+        - column:
+            computed: false
+            name: HireDate
+            type: datetime
+        - column:
+            computed: false
+            defaultValueComputed: getdate()
+            defaultValueConstraintName: DF__Users__CreatedDa__2C3393D0
+            name: CreatedDate
+            type: datetime
+        - column:
+            computed: false
+            name: UpdatedDate
+            type: datetime
+        - column:
+            computed: false
+            name: PhoneNumber
+            type: nvarchar(20)
+        - column:
+            computed: false
+            name: Address
+            type: nvarchar(255)
+        - column:
+            computed: false
+            name: City
+            type: nvarchar(100)
+        - column:
+            computed: false
+            name: State
+            type: nvarchar(50)
+        - column:
+            computed: false
+            name: ZipCode
+            type: nvarchar(10)
+        schemaName: dbo
+        tableName: Users
+- changeSet:
+    id: 7c4803e4-b915-4ee2-8f54-f331aebb9354
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    changes:
+    - addUniqueConstraint:
+        columnNames: Email
+        constraintName: UQ__Users__A9D105347FBF714E
+        schemaName: dbo
+        tableName: Users

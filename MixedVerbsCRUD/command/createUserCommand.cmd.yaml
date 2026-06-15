@@ -1,0 +1,60 @@
+displayName: createUser
+description: Creates a new user in the system
+type: sproc
+procedureName: usp_CreateUser
+returns: 
+  type: nonQuery
+parameters:
+  name:
+    type: string
+    direction: in
+    validation:
+      maxLength: 100
+  email:
+    type: string
+    direction: in
+    validation:
+      maxLength: 100
+  age:
+    type: int
+    direction: in
+  isActive:
+    type: bool
+    direction: in
+  departmentId:
+    type: int
+    direction: in
+  salary:
+    type: decimal
+    direction: in
+    validation:
+      precision: 10
+      scale: 2
+  hireDate:
+    type: DateTime
+    direction: in
+  phoneNumber:
+    type: string
+    direction: in
+    validation:
+      maxLength: 20
+  address:
+    type: string
+    direction: in
+    validation:
+      maxLength: 255
+  city:
+    type: string
+    direction: in
+    validation:
+      maxLength: 100
+  state:
+    type: string
+    direction: in
+    validation:
+      maxLength: 50
+  zipCode:
+    type: string
+    direction: in
+    validation:
+      maxLength: 10

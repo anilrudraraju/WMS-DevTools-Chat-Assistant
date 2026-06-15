@@ -1,0 +1,19 @@
+databaseChangeLog:
+- changeSet:
+    id: a4857af9-003d-4d2a-a3f2-a7a537907a02
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runAlways: true
+    changes:
+    - createView:
+        fullDefinition: false
+        schemaName: dbo
+        selectQuery: "SELECT \n    u.Id AS UserId,\n    u.Name AS UserName,\n    u.Email,\n\
+          \    u.Age,\n    u.Salary,\n    d.Name AS DepartmentName,\n    COUNT(o.Id)\
+          \ AS TotalOrders,\n    ISNULL(SUM(o.Amount), 0) AS TotalOrderAmount,\n \
+          \   u.HireDate,\n    u.CreatedDate\nFROM Users u\nINNER JOIN Departments\
+          \ d ON u.DepartmentId = d.Id\nLEFT JOIN Orders o ON u.Id = o.UserId\nWHERE\
+          \ u.IsActive = 1\nGROUP BY u.Id, u.Name, u.Email, u.Age, u.Salary, d.Name,\
+          \ u.HireDate, u.CreatedDate;"
+        viewName: vw_ActiveUsersWithOrders
+

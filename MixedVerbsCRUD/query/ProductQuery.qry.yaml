@@ -1,0 +1,4 @@
+displayName: "ProductQuery"
+description: "Query for products"
+target: Products
+model: ./../models/Product.mdl.yaml

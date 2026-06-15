@@ -1,0 +1,10 @@
+displayName: deleteUser
+description: Delete a user in the system
+type: sproc
+procedureName: usp_DeleteUser
+parameters:
+  userId:
+    type: int
+    direction: in
+returns:
+  type: nonQuery

@@ -1,0 +1,36 @@
+displayName: patchUser
+description: Patch a user in the system
+type: sproc
+returns: 
+  type: nonQuery
+procedureName: usp_ProcessUserWithOutputs
+parameters:
+  userId:
+    type: int
+    direction: in
+  newSalary:
+    type: decimal
+    direction: in
+    validation:
+      precision: 10
+      scale: 2
+  updateReason:
+    type: string
+    direction: in
+    validation:
+      maxLength: 255
+  oldSalary:
+    type: decimal
+    direction: inOut
+    validation:
+      precision: 10
+      scale: 2
+  salaryIncrease:
+    type: decimal
+    direction: inOut
+    validation:
+      precision: 10
+      scale: 2
+  updateDate:
+    type: DateTime
+    direction: inOut

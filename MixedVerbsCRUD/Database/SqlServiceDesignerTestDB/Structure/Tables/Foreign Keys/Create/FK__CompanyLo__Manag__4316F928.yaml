@@ -1,0 +1,21 @@
+databaseChangeLog:
+- changeSet:
+    id: e987711e-9019-4046-a012-a55ecc12c72c
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runAlways: true
+    changes:
+    - addForeignKeyConstraint:
+        baseColumnNames: ManagerUserId
+        baseTableName: CompanyLocations
+        baseTableSchemaName: dbo
+        constraintName: FK__CompanyLo__Manag__4316F928
+        deferrable: false
+        initiallyDeferred: false
+        onDelete: NO ACTION
+        onUpdate: NO ACTION
+        referencedColumnNames: Id
+        referencedTableName: Users
+        referencedTableSchemaName: dbo
+        validate: true
+

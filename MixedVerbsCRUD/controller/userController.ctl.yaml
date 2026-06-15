@@ -1,0 +1,25 @@
+displayName: UserController
+description: User Controller in Service One
+type: web
+route: /Users
+operations:
+  GetOperation:
+    route: /getUsersByFilter
+    command: ./../command/getUsersByFilterCommand.cmd.yaml
+    method: get
+  PostOperation:
+    route: /createUser
+    command: ./../command/createUserCommand.cmd.yaml
+    method: post
+  PutOperation:
+    route: /updateUser
+    command: ./../command/updateUserCommand.cmd.yaml
+    method: put
+  PatchOperation:
+    route: /patchUser
+    command: ./../command/patchUserCommand.cmd.yaml
+    method: patch
+  DeleteOperation:
+    route: /deleteUser
+    command: ./../command/deleteUserCommand.cmd.yaml
+    method: delete

@@ -1,0 +1,38 @@
+displayName: ""
+description: ""
+fields:
+  Id:
+    type: int
+    description: "Product ID"
+    dbName: Id
+    isKey: true
+  Name:
+    type: string
+    description: "Product name"
+    dbName: Name
+    isKey: false
+  Description:
+    type: string
+    description: "Product description"
+    dbName: Description
+    isKey: false
+  Price:
+    type: decimal
+    description: "Product Price"
+    dbName: Price
+    isKey: false
+  Category:
+    type: string
+    description: "Product Category"
+    dbName: Category
+    isKey: false
+  InStock:
+    type: bool
+    description: "Product is in Stock"
+    dbName: InStock
+    isKey: false
+  CreatedDate:
+    type: DateTime
+    description: "Record creation date"
+    dbName: CreatedDate
+    isKey: false

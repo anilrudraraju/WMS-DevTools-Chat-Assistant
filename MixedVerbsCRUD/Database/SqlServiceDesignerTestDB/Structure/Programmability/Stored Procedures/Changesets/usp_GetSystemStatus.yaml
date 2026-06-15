@@ -1,0 +1,13 @@
+databaseChangeLog:
+- changeSet:
+    id: 86509ee1-9140-474a-b68f-752c46c16ff0
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runOnChange: true
+    changes:
+    - sqlFile:
+        path: ../usp_GetSystemStatus.sql
+        relativeToChangelogFile: true
+        splitStatements: false
+        stripComments: false
+

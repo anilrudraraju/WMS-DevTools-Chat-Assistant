@@ -1,0 +1,54 @@
+databaseChangeLog:
+  - include:
+      file: Tables/Foreign Keys/dropForeignKeys.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: Views/dropViews.yaml
+      relativeToChangelogFile: true
+  - includeAll:
+      path: Programmability/Types/User-Defined Data Types/Changesets/
+      relativeToChangelogFile: true
+      maxDepth: 1
+  - includeAll:
+      path: Programmability/Types/User-Defined Table Types/Changesets/
+      relativeToChangelogFile: true
+      maxDepth: 1
+  - includeAll:
+      path: Programmability/Sequences/
+      relativeToChangelogFile: true
+      maxDepth: 1
+  - includeAll:
+      path: Tables/
+      relativeToChangelogFile: true
+      maxDepth: 1
+  - includeAll:
+      path: Tables/Foreign Keys/Create/
+      relativeToChangelogFile: true
+      maxDepth: 1
+  - include:
+      file: Views/viewChangeLogs.yaml
+      relativeToChangelogFile: true
+  - includeAll:
+      path: Synonyms/Changesets/
+      relativeToChangelogFile: true
+      maxDepth: 1
+  - includeAll:
+      path: Programmability/Functions/Scalar-valued Functions/Changesets/
+      relativeToChangelogFile: true
+      maxDepth: 1
+  - includeAll:
+      path: Programmability/Functions/Table-valued Functions/Changesets/
+      relativeToChangelogFile: true
+      maxDepth: 1
+  - includeAll:
+      path: Programmability/Stored Procedures/Changesets/
+      relativeToChangelogFile: true
+      maxDepth: 1
+  - includeAll:
+      path: Tables/Check Constraints/Changesets/
+      relativeToChangelogFile: true
+      maxDepth: 1
+  - includeAll:
+      path: Tables/Triggers/Changesets/
+      relativeToChangelogFile: true
+      maxDepth: 1

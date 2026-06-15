@@ -1,0 +1,13 @@
+databaseChangeLog:
+- changeSet:
+    id: 11763dbc-1263-4baa-adc2-4cb113b9b3ee
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runOnChange: true
+    changes:
+    - sqlFile:
+        path: ../syn_ActiveUsers.sql
+        relativeToChangelogFile: true
+        splitStatements: false
+        stripComments: false
+

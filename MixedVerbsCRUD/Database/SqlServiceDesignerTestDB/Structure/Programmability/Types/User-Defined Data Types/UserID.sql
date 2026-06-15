@@ -1,0 +1,2 @@
+DROP TYPE IF EXISTS [dbo].[UserID];
+CREATE TYPE [dbo].[UserID] FROM [int] NOT NULL;

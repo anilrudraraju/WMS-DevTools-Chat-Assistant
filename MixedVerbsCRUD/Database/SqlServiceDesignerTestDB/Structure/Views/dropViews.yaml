@@ -1,0 +1,13 @@
+databaseChangeLog:
+- changeSet:
+    id: 00bffc47-9bb5-4363-b328-90b35b229d58
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runAlways: true
+    changes:
+    - sqlFile:
+        path: drop-views.sql
+        relativeToChangelogFile: true
+        splitStatements: false
+        stripComments: false
+

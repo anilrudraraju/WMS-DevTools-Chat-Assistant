@@ -1,0 +1,2 @@
+ALTER TABLE [dbo].[DataTypeTest] DROP CONSTRAINT IF EXISTS [CK_DataTypeTest_ByteField];
+ALTER TABLE [dbo].[DataTypeTest] ADD CONSTRAINT [CK_DataTypeTest_ByteField] CHECK ([ByteField]>=(0) AND [ByteField]<=(255));

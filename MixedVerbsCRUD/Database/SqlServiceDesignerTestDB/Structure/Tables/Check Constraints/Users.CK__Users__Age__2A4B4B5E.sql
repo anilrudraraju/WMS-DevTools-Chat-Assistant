@@ -1,0 +1,2 @@
+ALTER TABLE [dbo].[Users] DROP CONSTRAINT IF EXISTS [CK__Users__Age__2A4B4B5E];
+ALTER TABLE [dbo].[Users] ADD CONSTRAINT [CK__Users__Age__2A4B4B5E] CHECK ([Age]>=(0) AND [Age]<=(150));

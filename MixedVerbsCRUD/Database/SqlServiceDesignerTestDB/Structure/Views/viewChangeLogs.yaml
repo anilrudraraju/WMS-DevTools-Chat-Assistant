@@ -1,0 +1,7 @@
+databaseChangeLog:
+  - include:
+      file: Create/vw_ActiveUsersWithOrders.yaml
+      relativeToChangelogFile: true
+  - include:
+      file: Create/vw_UserDepartmentSummary.yaml
+      relativeToChangelogFile: true

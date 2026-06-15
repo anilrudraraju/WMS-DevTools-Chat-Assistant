@@ -1,0 +1,35 @@
+databaseChangeLog:
+- changeSet:
+    id: d960d73f-e67b-4833-9e93-daf9798155ac
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    changes:
+    - createTable:
+        columns:
+        - column:
+            autoIncrement: true
+            computed: false
+            constraints:
+              nullable: false
+              primaryKey: true
+              primaryKeyName: PK__Departme__3214EC073C8E8AA0
+            name: Id
+            type: int
+        - column:
+            computed: false
+            constraints:
+              nullable: false
+            name: Name
+            type: nvarchar(100)
+        - column:
+            computed: false
+            name: Description
+            type: nvarchar(255)
+        - column:
+            computed: false
+            defaultValueComputed: getdate()
+            defaultValueConstraintName: DF__Departmen__Creat__267ABA7A
+            name: CreatedDate
+            type: datetime
+        schemaName: dbo
+        tableName: Departments

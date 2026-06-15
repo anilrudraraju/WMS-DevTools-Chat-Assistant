@@ -1,0 +1,13 @@
+databaseChangeLog:
+- changeSet:
+    id: 24415c8a-10df-4828-b49c-43c8aa81b8f8
+    author: sqlservicedesigner
+    contextFilter: auto-gen
+    runOnChange: true
+    changes:
+    - sqlFile:
+        path: ../Products.CK_Products_Category.sql
+        relativeToChangelogFile: true
+        splitStatements: false
+        stripComments: false
+

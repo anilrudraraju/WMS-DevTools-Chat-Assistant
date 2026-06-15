@@ -1,0 +1,32 @@
+displayName: updateUser
+description: Update a user in the system
+type: sproc
+procedureName: usp_UpdateUser
+parameters:
+  userId:
+    type: int
+    direction: in
+  name:
+    type: string
+    direction: in
+    validation:
+      maxLength: 100
+  email:
+    type: string
+    direction: in
+    validation:
+      maxLength: 100
+  age:
+    type: int
+    direction: in
+  departmentId:
+    type: int
+    direction: in
+  salary:
+    type: decimal
+    direction: in
+    validation:
+      precision: 10
+      scale: 2
+returns: 
+  type: nonQuery

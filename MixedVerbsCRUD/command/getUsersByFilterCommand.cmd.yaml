@@ -1,0 +1,35 @@
+displayName: getUsersByFilterCommand
+description: Get users by various filters
+isReadonly: false
+type: sproc
+procedureName: usp_GetUsersByFilter
+returns:
+  type: list
+  model: ./../models/userModel.mdl.yaml
+parameters:
+  userId:
+    type: int
+    direction: in
+  userName:
+    type: string
+    direction: in
+    validation:
+      maxLength: 100
+  departmentId:
+    type: int
+    direction: in
+  isActive:
+    type: bool
+    direction: in
+  minSalary:
+    type: decimal
+    direction: in
+    validation:
+      precision: 10
+      scale: 2
+  maxSalary:
+    type: decimal
+    direction: in
+    validation:
+      precision: 10
+      scale: 2
